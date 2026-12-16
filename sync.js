@@ -359,6 +359,7 @@ const Sync = (() => {
       const { data: prof } = await sb.from("profiles").select("*").eq("id", user.id).maybeSingle();
       user.isAdmin = !!(prof && prof.is_admin);
       if (prof) user.username = prof.display_name || prof.username;
+      user.mustChangePw = !!(prof && prof.must_change_pw);
     } catch (err) { /* Spalte fehlt noch → kein Admin */ }
     // Reste eines anderen Kontos auf diesem Gerät nicht vermischen
     if (data.ownerId && data.ownerId !== user.id) {
@@ -367,7 +368,58 @@ const Sync = (() => {
     }
     data.ownerId = user.id;
     saveData();
+    if (user.mustChangePw) openPasswordDialog(true);
     await sync();
+  }
+
+  // ---------- Passwort ----------
+  function openPasswordDialog(forced) {
+    $("pwInfo").textContent = forced
+      ? "Du hast dich mit einem vorläufigen Passwort angemeldet. Bitte lege jetzt dein eigenes Passwort fest."
+      : "Lege ein neues Passwort für dein Konto fest.";
+    $("pwNew1").value = "";
+    $("pwNew2").value = "";
+    $("pwError").textContent = "";
+    if (!$("dlgPw").open) $("dlgPw").showModal();
+  }
+
+  async function savePassword() {
+    const p1 = $("pwNew1").value;
+    const p2 = $("pwNew2").value;
+    const err = $("pwError");
+    err.textContent = "";
+    if (p1.length < 8) { err.textContent = "Das Passwort braucht mindestens 8 Zeichen."; return; }
+    if (p1 !== p2) { err.textContent = "Die beiden Passwörter stimmen nicht überein."; return; }
+    const btn = $("btnPwSave");
+    btn.disabled = true;
+    try {
+      const { error } = await sb.auth.updateUser({ password: p1 });
+      if (error) throw error;
+      await sb.rpc("password_changed");
+      user.mustChangePw = false;
+      $("dlgPw").close();
+      showToast("Neues Passwort gespeichert");
+      renderAccount();
+    } catch (e) {
+      err.textContent = /different|same/i.test(e.message || "")
+        ? "Das neue Passwort muss sich vom alten unterscheiden."
+        : niceError(e);
+    }
+    btn.disabled = false;
+  }
+
+  // „Passwort vergessen?“ – Anfrage an den Admin
+  async function requestReset(nameInput, errEl) {
+    const u = normName(nameInput.value || prompt("Dein Benutzername:") || "");
+    if (!u) return;
+    const { error } = await sb.rpc("request_password_reset", { p_username: u });
+    if (error) {
+      errEl.textContent = /function|schema cache/i.test(error.message)
+        ? "Passwort-Anfragen sind auf dem Server noch nicht eingerichtet."
+        : niceError(error);
+      return;
+    }
+    alert(`Anfrage für „${u}“ ist gestellt.\n\nSag der Person, die die App betreut (Admin), kurz Bescheid. Sie gibt dir ein vorläufiges Passwort. Damit meldest du dich an und legst danach dein eigenes Passwort fest.`);
   }
 
   async function register(name, pw) {
@@ -537,8 +589,9 @@ const Sync = (() => {
     if (!user) {
       root.append(card(
         h("h3", { text: "Gruppen" }),
-        h("p", { class: "small", text: "Um Gruppen zu nutzen, melde dich in den Einstellungen (⚙ oben rechts) an oder erstelle dort ein Konto." }),
-        button("Zur Anmeldung", "save-btn", () => openSettings()), // aus app.js
+        h("p", { text: "Um einer Gruppe beizutreten oder eine zu gründen, brauchst du ein kostenloses Konto mit Benutzername und Passwort. Eine E-Mail-Adresse ist nicht nötig." }),
+        h("p", { class: "small", text: "Alle Einträge, die du bisher ohne Konto angelegt hast, werden beim Registrieren oder Anmelden automatisch in dein Konto übernommen." }),
+        button("Konto anlegen oder anmelden", "save-btn", () => openSettings()), // aus app.js
       ));
       return;
     }
@@ -583,6 +636,10 @@ const Sync = (() => {
         ),
         button("Abmelden", "link-btn", logout),
       ),
+      user.mustChangePw
+        ? h("p", { class: "form-error", text: "Du nutzt noch ein vorläufiges Passwort. Bitte ändere es." })
+        : null,
+      button("🔑 Passwort ändern", "secondary-btn", () => openPasswordDialog(false)),
       button("↻ Jetzt synchronisieren", "secondary-btn", async () => {
         await sync();
         renderAccount();
@@ -590,6 +647,7 @@ const Sync = (() => {
       }),
     );
     if (admin && user.isAdmin && data.globalHalls.length) admin.append(hallAdminSection());
+    if (admin && user.isAdmin) admin.append(passwordAdminSection());
   }
 
   // Groß-/Kleinschreibung des Namens ändern (Anmeldung bleibt unabhängig davon)
@@ -638,9 +696,10 @@ const Sync = (() => {
       i.onkeydown = (ev) => { if (ev.key === "Enter") { ev.preventDefault(); bLogin.click(); } };
     });
     return h("div", { class: "login-form" },
-      h("p", { class: "small", text: "Mit einem Konto werden deine Einträge gesichert und du kannst sie in Gruppen mit Freunden teilen. Ohne Konto funktioniert das Logbuch nur auf diesem Gerät." }),
+      h("p", { class: "small", text: "Mit einem Konto werden deine Einträge gesichert und du kannst sie in Gruppen mit Freunden teilen. Ohne Konto funktioniert das Logbuch nur auf diesem Gerät. Einträge, die du schon ohne Konto angelegt hast, werden beim Registrieren oder Anmelden übernommen." }),
       name, pw, err, bLogin, bReg,
-      h("p", { class: "small", text: "Neues Konto: Benutzername frei wählen (3–20 Zeichen, a–z, 0–9, . _ -). Ein vergessenes Passwort kann nur die Person zurücksetzen, die den Server betreut." }),
+      button("Passwort vergessen?", "link-btn forgot-btn", () => requestReset(name, err)),
+      h("p", { class: "small", text: "Neues Konto: Benutzername frei wählen (3–20 Zeichen, a–z, 0–9, . _ -). Ein vergessenes Passwort setzt der Admin der App für dich zurück." }),
     );
   }
 
@@ -910,6 +969,67 @@ const Sync = (() => {
   }
 
   // Nur für Admins (in den Einstellungen): Name, Skala, Adresse, Website ändern, ungenutzte löschen
+  // Admin: vorläufige Passwörter vergeben
+  function passwordAdminSection() {
+    const list = h("div", { class: "pw-requests" }, h("p", { class: "small", text: "Anfragen werden geladen …" }));
+    const result = h("div", { class: "pw-result" });
+    const inp = h("input", {
+      type: "text", class: "text-input", placeholder: "Benutzername", "aria-label": "Benutzername für neues Passwort",
+      autocapitalize: "none", autocorrect: "off", spellcheck: "false",
+    });
+    inp.onkeydown = (ev) => { if (ev.key === "Enter") ev.preventDefault(); };
+
+    const reset = async (username, label) => {
+      if (!username) return;
+      if (!confirm(`Neues vorläufiges Passwort für „${label || username}“ erzeugen? Das bisherige Passwort funktioniert danach nicht mehr.`)) return;
+      const { data: pw, error } = await sb.rpc("admin_reset_password", { p_username: username });
+      if (error) { alert(niceError(error)); return; }
+      result.innerHTML = "";
+      const copy = button("📋 Kopieren", "chip small-chip", async () => {
+        try { await navigator.clipboard.writeText(pw); copy.textContent = "✓ Kopiert"; } catch (e) { prompt("Zum Kopieren:", pw); }
+      });
+      result.append(
+        h("p", {}, "Vorläufiges Passwort für ", h("strong", { text: label || username }), ":"),
+        h("div", { class: "pw-box" }, h("code", { text: pw }), copy),
+        h("p", { class: "small", text: "Schick es der Person (z. B. per Nachricht). Es wird nur jetzt angezeigt. Nach der Anmeldung muss sie ein eigenes Passwort festlegen." }),
+      );
+      inp.value = "";
+      loadRequests();
+    };
+
+    async function loadRequests() {
+      const { data: rows, error } = await sb.rpc("admin_password_requests");
+      list.innerHTML = "";
+      if (error) {
+        list.append(h("p", { class: "small", text: /function|schema cache/i.test(error.message)
+          ? "Noch nicht eingerichtet: supabase-passwort.sql im SQL Editor ausführen."
+          : niceError(error) }));
+        return;
+      }
+      if (!rows.length) {
+        list.append(h("p", { class: "small", text: "Keine offenen Anfragen „Passwort vergessen“." }));
+        return;
+      }
+      rows.forEach((r) => {
+        const name = r.display_name || r.username;
+        const when = new Date(r.requested_at).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+        list.append(h("div", { class: "pw-req-row" },
+          h("span", {}, h("strong", { text: name }), h("span", { class: "small", text: ` · ${when}` })),
+          button("Passwort erzeugen", "chip small-chip", () => reset(r.username, name)),
+        ));
+      });
+    }
+    loadRequests();
+
+    return h("div", { class: "admin-section" },
+      h("h3", { class: "settings-h", text: "Passwort zurücksetzen (Admin)" }),
+      list,
+      h("p", { class: "small", text: "Oder direkt für einen Benutzernamen:" }),
+      h("div", { class: "invite-row" }, inp, button("Erzeugen", "invite-btn", () => reset(normName(inp.value)))),
+      result,
+    );
+  }
+
   function hallAdminSection() {
     const c = h("div", { class: "admin-section" },
       h("h3", { class: "settings-h", text: "Alle Hallen verwalten (Admin)" }),
@@ -999,6 +1119,11 @@ const Sync = (() => {
     await fetchHalls();
     saveData();
   }
+
+  $("btnPwSave").onclick = savePassword;
+  ["pwNew1", "pwNew2"].forEach((id) => {
+    $(id).onkeydown = (ev) => { if (ev.key === "Enter") { ev.preventDefault(); savePassword(); } };
+  });
 
   return {
     entryAdded, entryRemoved, entryChanged, fetchPhoto, openGroupView, updateStatus, renderAccount,

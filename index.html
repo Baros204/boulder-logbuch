@@ -238,6 +238,18 @@
     </form>
   </dialog>
 
+  <dialog id="dlgPw">
+    <form method="dialog">
+      <h2>🔑 Neues Passwort</h2>
+      <p id="pwInfo" class="small"></p>
+      <input type="password" id="pwNew1" class="text-input" placeholder="Neues Passwort (mind. 8 Zeichen)" autocomplete="new-password" aria-label="Neues Passwort">
+      <input type="password" id="pwNew2" class="text-input" placeholder="Passwort wiederholen" autocomplete="new-password" aria-label="Passwort wiederholen">
+      <p id="pwError" class="form-error"></p>
+      <button type="button" id="btnPwSave" class="save-btn">Passwort speichern</button>
+      <button value="close" class="secondary-btn pw-later">Später</button>
+    </form>
+  </dialog>
+
   <dialog id="dlgDay" class="day-dialog">
     <form method="dialog">
       <div id="dayBody"></div>

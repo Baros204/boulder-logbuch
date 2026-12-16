@@ -539,3 +539,10 @@ button { color: var(--text); }
 .day-bar-fill { display: block; height: 100%; background: var(--top); }
 /* Abstand unter Karten, die direkt vor anderen Elementen stehen */
 .goals-card, #entryCard { margin-bottom: 14px; }
+
+/* ---------- Passwort ---------- */
+.forgot-btn { display: block; margin: 8px auto 0; font-size: .9rem; }
+.pw-req-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.pw-box { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--bg); margin: 6px 0; }
+.pw-box code { font-size: 1.15rem; font-weight: 700; letter-spacing: .5px; flex: 1; user-select: all; }
+#dlgPw .text-input { margin-bottom: 8px; }
