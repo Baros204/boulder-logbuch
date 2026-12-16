@@ -546,3 +546,33 @@ button { color: var(--text); }
 .pw-box { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--bg); margin: 6px 0; }
 .pw-box code { font-size: 1.15rem; font-weight: 700; letter-spacing: .5px; flex: 1; user-select: all; }
 #dlgPw .text-input { margin-bottom: 8px; }
+
+/* ---------- Feinschliff Abstände ---------- */
+/* „Als Tabelle“: Pfeil zeigt, dass man aufklappen kann */
+.table-view summary { list-style: none; gap: 6px; }
+.table-view summary::-webkit-details-marker { display: none; }
+.table-view summary::before { content: "▸"; display: inline-block; transition: transform .15s; }
+.table-view[open] summary::before { transform: rotate(90deg); }
+.table-view[open] summary { margin-bottom: 6px; }
+
+/* Gruppenvergleich: Legende untereinander, „Pro Grad“ ohne Platzspalte */
+.cmp-legend {
+  display: grid; grid-template-columns: auto 1fr; gap: 4px 12px;
+  margin: 12px 0 0; font-size: .85rem; color: var(--muted);
+}
+.cmp-legend dt { font-weight: 700; color: var(--text); white-space: nowrap; }
+.cmp-legend dd { margin: 0; }
+.cmp-grade-row { grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 6px 0; }
+.cmp-grade-row .rank-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank-row { padding: 4px 0; }
+.rank-name { min-width: 0; }
+.rank-val { text-align: right; }
+
+/* Einstellungen: Abstände zwischen den Bereichen und vor „Fertig“ */
+.settings-dialog form > .save-btn { margin-top: 20px; }
+.admin-section { margin-bottom: 8px; }
+.admin-section .invite-row { margin-top: 8px; margin-bottom: 4px; }
+.pw-result:not(:empty) { margin-top: 12px; }
+.pw-requests { margin-bottom: 8px; }
+.acc-row + .form-error { margin: 0 0 10px; }
+.login-form .text-input { margin-bottom: 8px; }

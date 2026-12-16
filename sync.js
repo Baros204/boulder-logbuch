@@ -636,9 +636,9 @@ const Sync = (() => {
         ),
         button("Abmelden", "link-btn", logout),
       ),
-      user.mustChangePw
-        ? h("p", { class: "form-error", text: "Du nutzt noch ein vorläufiges Passwort. Bitte ändere es." })
-        : null,
+      ...(user.mustChangePw
+        ? [h("p", { class: "form-error", text: "Du nutzt noch ein vorläufiges Passwort. Bitte ändere es." })]
+        : []),
       button("🔑 Passwort ändern", "secondary-btn", () => openPasswordDialog(false)),
       button("↻ Jetzt synchronisieren", "secondary-btn", async () => {
         await sync();
@@ -841,7 +841,13 @@ const Sync = (() => {
         td("avgAtt", fmt1(p.avgAtt), p.avgAtt),
       ))),
     )));
-    c.append(h("p", { class: "small cmp-legend", text: "Max = höchster geschaffter Grad · ⚡ % = Flash-Anteil aller Versuche-Einträge · Ø Vers. = Versuche bis zum Top (weniger ist besser)" }));
+    c.append(h("dl", { class: "cmp-legend" },
+      [["Tage", "Trainingstage in dieser Halle"],
+        ["Tops", "geschaffte Boulder (inkl. Flashes)"],
+        ["Max", "höchster geschaffter Grad"],
+        ["⚡ %", "Anteil Flashes an allen Einträgen"],
+        ["Ø Vers.", "Versuche bis zum Top – weniger ist besser"],
+      ].flatMap(([k, v]) => [h("dt", { text: k }), h("dd", { text: v })])));
 
     // Pro Grad
     const usedGrades = grades.filter((g) => rel.some((r) => r.grade === g));
@@ -857,7 +863,7 @@ const Sync = (() => {
         () => { gv.cmpGrade = g; renderGroupView(); }))));
     const atGrade = members.map((id) => ({ id, ...stat(rel.filter((r) => r.user_id === id && r.grade === gv.cmpGrade)) }))
       .sort((a, b) => b.tops - a.tops || (a.avgAtt || 99) - (b.avgAtt || 99));
-    c.append(h("div", { class: "rank-list" }, atGrade.map((p) => h("div", { class: "rank-row" + (p.id === user.id ? " me" : "") },
+    c.append(h("div", { class: "rank-list" }, atGrade.map((p) => h("div", { class: "rank-row cmp-grade-row" + (p.id === user.id ? " me" : "") },
       h("span", { class: "rank-name", text: gv.profiles.get(p.id) || "?" }),
       h("span", { class: "rank-val", text: p.routes
         ? `${p.tops}/${p.routes} geschafft · Ø ${fmt1(p.avgAtt)} Vers.`
