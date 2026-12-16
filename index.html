@@ -21,11 +21,12 @@
 
   <main>
    <div id="viewLog">
-    <section class="card" aria-labelledby="hNeu">
-      <h2 id="hNeu" class="sr-only">Neuer Eintrag</h2>
-      <div id="editBanner" class="edit-banner" hidden>
-        <span>✎ Eintrag bearbeiten</span>
-        <button type="button" id="btnEditCancel" class="chip small-chip">Abbrechen</button>
+    <button type="button" id="btnNewEntry" class="save-btn new-entry-btn">+ Neuer Eintrag</button>
+
+    <section id="entryCard" class="card" aria-labelledby="formTitle" hidden>
+      <div class="form-head">
+        <h2 id="formTitle">Neuer Eintrag</h2>
+        <button type="button" id="btnFormClose" class="chip small-chip">Schließen</button>
       </div>
 
       <div class="row-2">
@@ -61,6 +62,11 @@
           <output id="outAttempts">1</output>
           <button type="button" id="btnPlus" class="step-btn" aria-label="Mehr">+</button>
         </div>
+      </div>
+
+      <div class="field">
+        <span class="label">Art <small>(optional)</small></span>
+        <div id="tagChips" class="chips"></div>
       </div>
 
       <details id="details" class="details">
@@ -102,6 +108,8 @@
       <span class="label">Skala</span>
       <div id="statScales" class="chips"></div>
     </div>
+
+    <div id="statFilter" class="chips stat-filter"></div>
 
     <div id="statTiles" class="tiles"></div>
 

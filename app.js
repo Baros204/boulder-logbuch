@@ -34,6 +34,13 @@ const RESULTS = {
   fail: "✗ Nicht geschafft",
 };
 
+// Art des Boulders (optional, eine Auswahl)
+const TAGS = {
+  warmup: "🔥 Warm-up",
+  project: "🎯 Projekt",
+  repeat: "🔁 Wiederholung",
+};
+
 // Mehrfachauswahl möglich (z. B. Überhang + Sloper)
 const STYLES = [
   "Überhang", "Platte", "Senkrecht", "Dach", "Verschneidung",
@@ -162,6 +169,7 @@ const form = {
   result: null,
   attempts: 1,
   styles: [],
+  tag: null,         // warmup / project / repeat
   photo: null,       // komprimierter Blob
   photoUrl: null,    // Vorschau-URL
   keepPhoto: false,  // beim Bearbeiten: vorhandenes Foto des Eintrags behalten
@@ -362,6 +370,19 @@ function minAttempts() {
   return form.result === "top" ? 2 : 1;
 }
 
+function renderTags() {
+  const box = $("tagChips");
+  box.innerHTML = "";
+  Object.entries(TAGS).forEach(([key, label]) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip small-chip" + (form.tag === key ? " selected" : "");
+    b.textContent = label;
+    b.onclick = () => { form.tag = form.tag === key ? null : key; renderTags(); };
+    box.appendChild(b);
+  });
+}
+
 function renderStyles() {
   const box = $("styleChips");
   box.innerHTML = "";
@@ -468,7 +489,7 @@ function renderList() {
   syncCall("updateStatus");
 
   if (!data.entries.length) {
-    list.innerHTML = '<p class="empty">Noch keine Einträge.</p>';
+    list.innerHTML = '<p class="empty">Noch keine Einträge. Tippe oben auf „+ Neuer Eintrag“.</p>';
     return;
   }
 
@@ -516,6 +537,12 @@ function renderEntry(e) {
   const res = document.createElement("div");
   res.className = "entry-res " + e.result;
   res.textContent = RESULTS[e.result];
+  if (TAGS[e.tag]) {
+    const pill = document.createElement("span");
+    pill.className = "tag-pill " + e.tag;
+    pill.textContent = TAGS[e.tag];
+    res.appendChild(pill);
+  }
   const sub = document.createElement("div");
   sub.className = "entry-sub";
   const v = e.attempts === 1 ? "1 Versuch" : `${e.attempts} Versuche`;
@@ -615,6 +642,7 @@ async function saveEntry() {
     attempts: form.attempts,
   };
   if (form.styles.length) entry.styles = [...form.styles];
+  if (form.tag) entry.tag = form.tag;
   if (note) entry.note = note;
 
   if (form.photo) {
@@ -638,6 +666,7 @@ async function saveEntry() {
   }
 
   resetForm();
+  closeForm();
   saving = false;
   updateSave();
   renderList();
@@ -660,12 +689,26 @@ function resetForm() {
   form.result = null;
   form.attempts = 1;
   form.styles = [];
+  form.tag = null;
   $("inpNote").value = "";
   clearPhoto();
   renderGrades();
   renderResultAndAttempts();
+  renderTags();
   renderStyles();
   renderDetailsInfo();
+}
+
+// Formular „Neuer Eintrag“ auf- und zuklappen; die Liste steht immer darunter
+function openForm() {
+  $("entryCard").hidden = false;
+  $("btnNewEntry").hidden = true;
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function closeForm() {
+  $("entryCard").hidden = true;
+  $("btnNewEntry").hidden = false;
 }
 
 // ---------- Bearbeiten ----------
@@ -698,6 +741,7 @@ async function startEdit(e) {
   form.result = e.result;
   form.attempts = e.attempts;
   form.styles = [...(e.styles || [])];
+  form.tag = e.tag || null;
   $("inpDate").value = e.date;
   $("inpNote").value = e.note || "";
   clearPhoto();
@@ -707,24 +751,27 @@ async function startEdit(e) {
     if (editing !== e) return;
   }
   $("details").open = !!(form.styles.length || e.note || e.hasPhoto);
-  $("editBanner").hidden = false;
-  $("hNeu").closest(".card").classList.add("editing");
+  $("formTitle").textContent = "✎ Eintrag bearbeiten";
+  $("btnFormClose").textContent = "Abbrechen";
+  $("entryCard").classList.add("editing");
   $("btnSave").textContent = "Änderungen speichern";
   renderHalls();
   renderGrades();
   renderResultAndAttempts();
+  renderTags();
   renderStyles();
   renderPhoto();
   renderDetailsInfo();
   updateSave();
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  openForm();
 }
 
 // Formular wieder auf „neuer Eintrag“ stellen
 function endEdit() {
   editing = null;
-  $("editBanner").hidden = true;
-  $("hNeu").closest(".card").classList.remove("editing");
+  $("formTitle").textContent = "Neuer Eintrag";
+  $("btnFormClose").textContent = "Schließen";
+  $("entryCard").classList.remove("editing");
   $("btnSave").textContent = "Speichern";
   $("inpDate").value = todayStr();
   $("details").open = false;
@@ -732,6 +779,7 @@ function endEdit() {
   const sc = hallScale(form.hall);
   if (sc && SCALES[sc]) data.scale = sc;
   resetForm();
+  closeForm();
   renderHalls();
   updateSave();
 }
@@ -777,6 +825,7 @@ async function saveEdit() {
     attempts: form.attempts,
   });
   if (form.styles.length) e.styles = [...form.styles]; else delete e.styles;
+  if (form.tag) e.tag = form.tag; else delete e.tag;
   if (note) e.note = note; else delete e.note;
 
   syncCall("entryChanged", { entry: e, photoRemoved });
@@ -1027,7 +1076,8 @@ $("btnUndo").onclick = () => {
   if (fn) fn();
 };
 $("btnSettings").onclick = openSettings;
-$("btnEditCancel").onclick = cancelEdit;
+$("btnNewEntry").onclick = openForm;
+$("btnFormClose").onclick = () => (editing ? cancelEdit() : closeForm());
 
 // ---------- Willkommen (nur beim ersten Öffnen) ----------
 const WELCOME_KEY = "boulderlog.welcomed";
@@ -1049,6 +1099,7 @@ if (form.hall && hallScale(form.hall) && SCALES[hallScale(form.hall)]) data.scal
 renderHalls();
 renderGrades();
 renderResultAndAttempts();
+renderTags();
 renderStyles();
 renderPhoto();
 renderDetailsInfo();

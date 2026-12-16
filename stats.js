@@ -2,7 +2,8 @@
 // Statistikseite. Nutzt data, SCALES, $ und todayStr aus app.js.
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-const statState = { scale: null, grade: null };
+const statState = { scale: null, grade: null, hideEasy: false };
+const isEasy = (e) => e.tag === "warmup" || e.tag === "repeat";
 
 // ---------- Hilfsfunktionen ----------
 const fmt1 = (n) => n.toLocaleString("de-DE", { maximumFractionDigits: 1 });
@@ -103,7 +104,20 @@ function hideTip(chart) {
 
 // ---------- Hauptfunktion ----------
 function renderStats() {
-  const entries = data.entries;
+  // Schalter: Warm-ups und Wiederholungen aus der Statistik nehmen
+  const hasEasy = data.entries.some(isEasy);
+  const filterBox = $("statFilter");
+  filterBox.innerHTML = "";
+  filterBox.hidden = !hasEasy;
+  if (hasEasy) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip small-chip" + (statState.hideEasy ? " selected" : "");
+    b.textContent = (statState.hideEasy ? "✓ " : "") + "Ohne Warm-ups & Wiederholungen";
+    b.onclick = () => { statState.hideEasy = !statState.hideEasy; renderStats(); };
+    filterBox.appendChild(b);
+  }
+  const entries = statState.hideEasy && hasEasy ? data.entries.filter((e) => !isEasy(e)) : data.entries;
 
   // Skala: nur Skalen anbieten, in denen es Einträge gibt
   const usedScales = Object.keys(SCALES).filter((s) => entries.some((e) => e.scale === s));

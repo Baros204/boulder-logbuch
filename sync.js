@@ -32,6 +32,8 @@ const Sync = (() => {
   let lastFullSync = 0;
 
   // ---------- Kleine Helfer ----------
+  const CMP_DAYS = 90; // Zeitraum für den Gruppenvergleich
+
   function h(tag, attrs, ...children) {
     const n = document.createElement(tag);
     if (attrs) {
@@ -199,7 +201,7 @@ const Sync = (() => {
       const row = {
         id: e.id, user_id: user.id, date: e.date, hall: e.hall, scale: e.scale, grade: e.grade,
         result: e.result, attempts: e.attempts, styles: e.styles || [],
-        photo_path: e.photoPath || null, ts: e.ts,
+        photo_path: e.photoPath || null, ts: e.ts, tag: e.tag || null,
       };
       let { error } = await sb.from("entries").upsert(row);
       if (error) throw error;
@@ -235,6 +237,7 @@ const Sync = (() => {
         result: r.result, attempts: r.attempts, synced: true,
       };
       if (r.styles && r.styles.length) e.styles = r.styles;
+      if (r.tag) e.tag = r.tag;
       const note = noteMap.get(r.id);
       if (note) e.note = note;
       if (r.photo_path) { e.hasPhoto = true; e.photoPath = r.photo_path; }
@@ -349,8 +352,10 @@ const Sync = (() => {
       isAdmin: false,
     };
     try {
-      const { data: prof } = await sb.from("profiles").select("is_admin").eq("id", user.id).maybeSingle();
+      // "*" statt einzelner Spalten: funktioniert auch, wenn is_admin/display_name noch fehlen
+      const { data: prof } = await sb.from("profiles").select("*").eq("id", user.id).maybeSingle();
       user.isAdmin = !!(prof && prof.is_admin);
+      if (prof) user.username = prof.display_name || prof.username;
     } catch (err) { /* Spalte fehlt noch → kein Admin */ }
     // Reste eines anderen Kontos auf diesem Gerät nicht vermischen
     if (data.ownerId && data.ownerId !== user.id) {
@@ -367,7 +372,7 @@ const Sync = (() => {
     if (!validName(u)) throw new Error("Benutzername: 3–20 Zeichen, nur a–z, 0–9, Punkt, Minus oder Unterstrich.");
     if (pw.length < 8) throw new Error("Das Passwort braucht mindestens 8 Zeichen.");
     const { data: res, error } = await sb.auth.signUp({
-      email: toEmail(u), password: pw, options: { data: { username: u } },
+      email: toEmail(u), password: pw, options: { data: { username: u, display_name: name.trim() } },
     });
     if (error) {
       if (/registered|exists/i.test(error.message)) throw new Error("Dieser Benutzername ist schon vergeben.");
@@ -421,6 +426,9 @@ const Sync = (() => {
     members: [],          // Mitglieder der ausgewählten Gruppe
     profiles: new Map(),  // user_id → Benutzername
     feed: [],             // Einträge der Gruppe (30 Tage)
+    rows: [],             // Einträge der Gruppe (90 Tage, für den Vergleich)
+    cmpHall: null,        // Vergleich: gewählte Halle
+    cmpGrade: null,       // Vergleich: gewählter Grad
     photoUrls: new Map(), // photo_path → signierte URL
     loading: false,
     editHall: null,       // Admin: gerade bearbeitete Halle
@@ -430,9 +438,9 @@ const Sync = (() => {
   async function loadProfiles(ids) {
     const missing = [...new Set(ids)].filter((id) => id && !gv.profiles.has(id));
     if (!missing.length) return;
-    const { data: rows, error } = await sb.from("profiles").select("id,username").in("id", missing);
+    const { data: rows, error } = await sb.from("profiles").select("*").in("id", missing);
     if (error) throw error;
-    rows.forEach((r) => gv.profiles.set(r.id, r.username));
+    rows.forEach((r) => gv.profiles.set(r.id, r.display_name || r.username));
   }
 
   async function loadGroups() {
@@ -469,19 +477,23 @@ const Sync = (() => {
 
     const ids = mem.filter((m) => m.status === "member").map((m) => m.user_id);
     const since = new Date();
-    since.setDate(since.getDate() - 30);
+    since.setDate(since.getDate() - CMP_DAYS);
     const { data: rows, error: e2 } = await sb.from("entries")
-      .select("id,user_id,date,hall,scale,grade,result,attempts,styles,photo_path,ts")
+      .select("id,user_id,date,hall,scale,grade,result,attempts,styles,photo_path,ts,tag")
       .in("user_id", ids)
       .gte("date", localDateStr(since))
       .order("date", { ascending: false })
       .order("ts", { ascending: false })
-      .limit(300);
+      .limit(3000);
     if (e2) throw e2;
-    gv.feed = rows;
+    gv.rows = rows; // für den Vergleich (90 Tage)
+    const feedSince = new Date();
+    feedSince.setDate(feedSince.getDate() - 30);
+    const feedFrom = localDateStr(feedSince);
+    gv.feed = rows.filter((r) => r.date >= feedFrom).slice(0, 300);
 
     gv.photoUrls = new Map();
-    const paths = rows.filter((r) => r.photo_path).map((r) => r.photo_path);
+    const paths = gv.feed.filter((r) => r.photo_path).map((r) => r.photo_path);
     if (paths.length) {
       const { data: urls } = await sb.storage.from(BUCKET).createSignedUrls(paths, 3600);
       (urls || []).forEach((u) => { if (u.signedUrl) gv.photoUrls.set(u.path, u.signedUrl); });
@@ -535,7 +547,7 @@ const Sync = (() => {
 
     const sel = gv.memberships.find((m) => m.group_id === gv.selected && m.status === "member");
     if (sel) {
-      root.append(rankingCard(), feedCard(), membersCard(sel));
+      root.append(rankingCard(), compareCard(), feedCard(), membersCard(sel));
     }
   }
 
@@ -562,7 +574,8 @@ const Sync = (() => {
     box.append(
       h("div", { class: "acc-row" },
         h("div", {},
-          h("div", { class: "acc-name" }, "Angemeldet als ", h("strong", { text: user.username })),
+          h("div", { class: "acc-name" }, "Angemeldet als ", h("strong", { text: user.username }), " ",
+            button("✎", "link-btn", changeDisplayName)),
           h("div", { class: "small", id: "accSync", text: statusText() }),
         ),
         button("Abmelden", "link-btn", logout),
@@ -574,6 +587,22 @@ const Sync = (() => {
       }),
     );
     if (admin && user.isAdmin && data.globalHalls.length) admin.append(hallAdminSection());
+  }
+
+  // Groß-/Kleinschreibung des Namens ändern (Anmeldung bleibt unabhängig davon)
+  async function changeDisplayName() {
+    const name = (prompt("Schreibweise deines Namens (nur Groß-/Kleinschreibung änderbar):", user.username) || "").trim();
+    if (!name || name === user.username) return;
+    const { error } = await sb.rpc("set_display_name", { p_name: name });
+    if (error) {
+      alert(/function|schema cache/i.test(error.message)
+        ? "Dafür fehlt noch das SQL-Update (supabase-art.sql) in Supabase."
+        : niceError(error));
+      return;
+    }
+    user.username = name;
+    gv.profiles.set(user.id, name);
+    renderAccount();
   }
 
   function loginForm() {
@@ -679,6 +708,101 @@ const Sync = (() => {
     );
   }
 
+  // ---------- Vergleich: letzte 90 Tage, eine Halle, ohne Warm-ups/Wiederholungen ----------
+  function compareCard() {
+    const members = gv.members.filter((m) => m.status === "member").map((m) => m.user_id);
+    const rows = (gv.rows || []).filter((r) => r.tag !== "warmup" && r.tag !== "repeat");
+    const c = card(h("h3", { text: "Vergleich" }),
+      h("p", { class: "small", text: `Letzte ${CMP_DAYS} Tage · ohne Warm-ups & Wiederholungen · Grade nur innerhalb einer Halle vergleichbar` }));
+    if (!rows.length) {
+      c.append(h("p", { class: "small", text: "Noch keine Einträge zum Vergleichen." }));
+      return c;
+    }
+
+    // Hallen nach Anzahl Einträgen; Standard = meistgenutzte
+    const hallCount = new Map();
+    rows.forEach((r) => hallCount.set(r.hall, (hallCount.get(r.hall) || 0) + 1));
+    const halls = [...hallCount.keys()].sort((a, b) => hallCount.get(b) - hallCount.get(a));
+    if (!halls.includes(gv.cmpHall)) { gv.cmpHall = halls[0]; gv.cmpGrade = null; }
+    if (halls.length > 1) {
+      c.append(h("div", { class: "chips cmp-chips" }, halls.map((n) => button(n,
+        "chip small-chip" + (n === gv.cmpHall ? " selected" : ""),
+        () => { gv.cmpHall = n; gv.cmpGrade = null; renderGroupView(); }))));
+    }
+
+    const inHall = rows.filter((r) => r.hall === gv.cmpHall);
+    // Skala der Halle = häufigste Skala ihrer Einträge
+    const scCount = new Map();
+    inHall.forEach((r) => scCount.set(r.scale, (scCount.get(r.scale) || 0) + 1));
+    const scale = [...scCount.keys()].sort((a, b) => scCount.get(b) - scCount.get(a))[0];
+    const grades = (SCALES[scale] || { grades: [] }).grades;
+    const rel = inHall.filter((r) => r.scale === scale && grades.includes(r.grade));
+
+    const stat = (rs) => {
+      const tops = rs.filter((r) => r.result !== "fail");
+      const flashes = rs.filter((r) => r.result === "flash").length;
+      const maxIdx = tops.reduce((m, r) => Math.max(m, grades.indexOf(r.grade)), -1);
+      return {
+        days: new Set(rs.map((r) => r.date)).size,
+        routes: rs.length,
+        tops: tops.length,
+        max: maxIdx,
+        flashRate: rs.length ? flashes / rs.length : null,
+        avgAtt: tops.length ? tops.reduce((n, r) => n + (r.result === "flash" ? 1 : r.attempts), 0) / tops.length : null,
+      };
+    };
+    const per = members.map((id) => ({ id, ...stat(rel.filter((r) => r.user_id === id)) }))
+      .sort((a, b) => b.max - a.max || b.tops - a.tops);
+
+    const fmt1 = (x) => (x == null ? "–" : x.toLocaleString("de-DE", { maximumFractionDigits: 1, minimumFractionDigits: 1 }));
+    const pct = (x) => (x == null ? "–" : Math.round(x * 100) + " %");
+    // Bestwert je Spalte fett (bei Ø Versuchen ist weniger besser)
+    const best = (key, low) => {
+      const vals = per.map((p) => p[key]).filter((v) => v != null && v >= 0 && (key !== "tops" || v > 0));
+      if (!vals.length) return null;
+      return low ? Math.min(...vals) : Math.max(...vals);
+    };
+    const bests = { days: best("days"), tops: best("tops"), max: best("max"), flashRate: best("flashRate"), avgAtt: best("avgAtt", true) };
+    const td = (key, text, v) => h("td", { class: v != null && v === bests[key] && per.length > 1 ? "best" : null, text });
+
+    c.append(h("div", { class: "cmp-wrap" }, h("table", { class: "cmp-table" },
+      h("thead", {}, h("tr", {},
+        h("th", { text: "" }), h("th", { text: "Tage" }), h("th", { text: "Tops" }),
+        h("th", { text: "Max" }), h("th", { text: "⚡ %" }), h("th", { text: "Ø Vers." }))),
+      h("tbody", {}, per.map((p) => h("tr", { class: p.id === user.id ? "me" : null },
+        h("th", { text: gv.profiles.get(p.id) || "?" }),
+        td("days", String(p.days), p.days),
+        td("tops", String(p.tops), p.tops),
+        td("max", p.max >= 0 ? grades[p.max] : "–", p.max),
+        td("flashRate", pct(p.flashRate), p.flashRate),
+        td("avgAtt", fmt1(p.avgAtt), p.avgAtt),
+      ))),
+    )));
+    c.append(h("p", { class: "small cmp-legend", text: "Max = höchster geschaffter Grad · ⚡ % = Flash-Anteil aller Versuche-Einträge · Ø Vers. = Versuche bis zum Top (weniger ist besser)" }));
+
+    // Pro Grad
+    const usedGrades = grades.filter((g) => rel.some((r) => r.grade === g));
+    if (!usedGrades.length) return c;
+    if (!usedGrades.includes(gv.cmpGrade)) {
+      // Standard: der Grad mit den meisten Einträgen
+      gv.cmpGrade = usedGrades.slice().sort((a, b) =>
+        rel.filter((r) => r.grade === b).length - rel.filter((r) => r.grade === a).length)[0];
+    }
+    c.append(h("h4", { class: "cmp-h", text: "Pro Grad" }),
+      h("div", { class: "chips cmp-chips" }, usedGrades.map((g) => button(g,
+        "chip small-chip" + (g === gv.cmpGrade ? " selected" : ""),
+        () => { gv.cmpGrade = g; renderGroupView(); }))));
+    const atGrade = members.map((id) => ({ id, ...stat(rel.filter((r) => r.user_id === id && r.grade === gv.cmpGrade)) }))
+      .sort((a, b) => b.tops - a.tops || (a.avgAtt || 99) - (b.avgAtt || 99));
+    c.append(h("div", { class: "rank-list" }, atGrade.map((p) => h("div", { class: "rank-row" + (p.id === user.id ? " me" : "") },
+      h("span", { class: "rank-name", text: gv.profiles.get(p.id) || "?" }),
+      h("span", { class: "rank-val", text: p.routes
+        ? `${p.tops}/${p.routes} geschafft · Ø ${fmt1(p.avgAtt)} Vers.`
+        : "noch nicht probiert" }),
+    ))));
+    return c;
+  }
+
   function feedCard() {
     const c = card(h("h3", { text: "Letzte 30 Tage" }));
     if (!gv.feed.length) {
@@ -709,7 +833,8 @@ const Sync = (() => {
     const v = r.attempts === 1 ? "1 Versuch" : `${r.attempts} Versuche`;
     const main = h("div", { class: "entry-main" },
       h("div", { class: "feed-name", text: gv.profiles.get(r.user_id) || "?" }),
-      h("div", { class: "entry-res " + r.result, text: RESULTS[r.result] }),
+      h("div", { class: "entry-res " + r.result, text: RESULTS[r.result] },
+        TAGS[r.tag] ? h("span", { class: "tag-pill " + r.tag, text: TAGS[r.tag] }) : null),
       h("div", { class: "entry-sub", text: `${v} · ${r.hall}` }),
       r.styles && r.styles.length ? h("div", { class: "entry-tags", text: r.styles.join(" · ") }) : null,
     );

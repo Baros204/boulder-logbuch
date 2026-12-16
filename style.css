@@ -369,13 +369,19 @@ dialog h2 { margin-top: 0; }
 }
 .hall-item button { width: 44px; height: 44px; border: 0; background: transparent; color: var(--fail); font-size: 1.1rem; }
 
-/* ---------- Bearbeiten ---------- */
-.edit-banner {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  margin: -4px 0 12px; padding: 8px 10px 8px 14px; border-radius: 10px;
-  background: #fff4d6; color: #6b4e00; font-weight: 700;
+/* ---------- Formular auf-/zuklappen, Bearbeiten ---------- */
+.new-entry-btn { margin: 4px 0 14px; }
+.form-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.form-head h2 { margin: 0; font-size: 1.15rem; }
+.card.editing .form-head h2 { color: #8a6500; }
+.tag-pill {
+  display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px;
+  font-size: .75rem; font-weight: 600; vertical-align: 2px; background: var(--bg); color: var(--muted);
 }
-.edit-banner[hidden] { display: none; }
+.tag-pill.warmup { background: #fdeee0; color: #9a4a00; }
+.tag-pill.project { background: #e3eefc; color: #1d5bb5; }
+.tag-pill.repeat { background: #ececec; color: #555; }
+.stat-filter { margin-bottom: 10px; }
 .card.editing { outline: 3px solid #e7b416; }
 .entry-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .entry-actions .chip { min-height: 38px; padding: 0 12px; font-size: .85rem; }
@@ -392,3 +398,15 @@ dialog h2 { margin-top: 0; }
 .welcome-list { padding-left: 0; list-style: none; display: grid; gap: 8px; margin: 12px 0; }
 .welcome-list li { line-height: 1.35; }
 .link-btn { border: 0; background: none; padding: 0; color: #2a6fd6; font: inherit; text-decoration: underline; cursor: pointer; }
+
+/* ---------- Gruppenvergleich ---------- */
+.cmp-chips { margin: 6px 0 10px; }
+.cmp-wrap { overflow-x: auto; }
+.cmp-table { width: 100%; border-collapse: collapse; font-size: .9rem; font-variant-numeric: tabular-nums; }
+.cmp-table th, .cmp-table td { padding: 8px 4px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.cmp-table thead th { font-size: .78rem; color: var(--muted); font-weight: 600; }
+.cmp-table tbody th { text-align: left; font-weight: 600; max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+.cmp-table td.best { font-weight: 800; color: var(--top); }
+.cmp-table tr.me th, .cmp-table tr.me td { background: #f3f8f5; }
+.cmp-legend { margin-top: 8px; }
+.cmp-h { margin: 16px 0 4px; font-size: 1rem; }
