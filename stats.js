@@ -103,7 +103,11 @@ function hideTip(chart) {
 }
 
 // ---------- Hauptfunktion ----------
+let statIdx = new Map(); // Projekt-Ketten für „Versuche bis zum Top“ über mehrere Tage
+
 function renderStats() {
+  statIdx = buildChainIndex(data.entries);
+  renderGoals(); // extras.js
   // Schalter: Warm-ups und Wiederholungen aus der Statistik nehmen
   const hasEasy = data.entries.some(isEasy);
   const filterBox = $("statFilter");
@@ -205,7 +209,7 @@ function renderAttempts(inScale) {
   const byDay = new Map();
   gTops.forEach((e) => {
     if (!byDay.has(e.date)) byDay.set(e.date, []);
-    byDay.get(e.date).push(e.attempts);
+    byDay.get(e.date).push(attemptsToTop(e, statIdx));
   });
   const points = [...byDay.entries()].map(([date, arr]) => ({
     date: parseDate(date),
@@ -228,7 +232,7 @@ function renderTrend(gTops) {
     return;
   }
   const k = Math.min(5, Math.floor(n / 2));
-  const avg = (arr) => arr.reduce((s, e) => s + e.attempts, 0) / arr.length;
+  const avg = (arr) => arr.reduce((s, e) => s + attemptsToTop(e, statIdx), 0) / arr.length;
   const early = avg(gTops.slice(0, k));
   const late = avg(gTops.slice(-k));
   const diff = late - early;

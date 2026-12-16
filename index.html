@@ -4,8 +4,16 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#1f2a33">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Boulder">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Boulder-Logbuch</title>
   <link rel="stylesheet" href="style.css">
+  <script src="theme.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -69,6 +77,10 @@
         <div id="tagChips" class="chips"></div>
       </div>
 
+      <div id="goneField" class="field" hidden>
+        <button type="button" id="btnGone" class="chip small-chip">🚫 Boulder abgebaut – kann nicht mehr probiert werden</button>
+      </div>
+
       <details id="details" class="details">
         <summary>Details (optional) <span id="detailsInfo"></span></summary>
 
@@ -97,8 +109,24 @@
       <p id="hint" class="hint">Grad und Ergebnis wählen</p>
     </section>
 
+    <div id="projectBox" hidden></div>
+
     <section aria-labelledby="hListe">
       <h2 id="hListe" class="section-title">Meine Einträge <span id="count"></span> <span id="syncStatus" class="sync-status"></span></h2>
+      <div class="period-bar">
+        <div id="periodModes" class="chips"></div>
+        <div id="periodNav" class="period-nav" hidden>
+          <button type="button" id="periodPrev" class="step-btn period-step" aria-label="Zurück">‹</button>
+          <span id="periodLabel" class="period-label"></span>
+          <input type="date" id="periodDate" class="period-date" aria-label="Tag wählen" hidden>
+          <button type="button" id="periodNext" class="step-btn period-step" aria-label="Weiter">›</button>
+        </div>
+        <div id="periodRangeBox" class="period-range" hidden>
+          <label>von <input type="date" id="periodFrom"></label>
+          <label>bis <input type="date" id="periodTo"></label>
+        </div>
+        <div id="periodSummary" class="period-summary"></div>
+      </div>
       <div id="list"></div>
     </section>
    </div>
@@ -108,6 +136,8 @@
       <span class="label">Skala</span>
       <div id="statScales" class="chips"></div>
     </div>
+
+    <section id="goalsCard" class="card goals-card"></section>
 
     <div id="statFilter" class="chips stat-filter"></div>
 
@@ -174,6 +204,10 @@
     <form method="dialog">
       <h2>Einstellungen</h2>
 
+      <h3 class="settings-h">Darstellung</h3>
+      <div id="themeMode" class="chips theme-row"></div>
+      <div id="themeColors" class="swatches theme-row"></div>
+
       <h3 class="settings-h">Konto</h3>
       <div id="accountBox"></div>
 
@@ -204,6 +238,14 @@
     </form>
   </dialog>
 
+  <dialog id="dlgDay" class="day-dialog">
+    <form method="dialog">
+      <div id="dayBody"></div>
+      <button type="button" id="btnDayShare" class="secondary-btn">📤 Teilen</button>
+      <button value="close" class="save-btn">Schließen</button>
+    </form>
+  </dialog>
+
   <dialog id="dlgPhoto" class="photo-dialog">
     <form method="dialog">
       <img id="bigPhoto" alt="Foto der Route">
@@ -220,6 +262,7 @@
   </dialog>
 
   <script src="help.js"></script>
+  <script src="extras.js"></script>
   <script src="app.js"></script>
   <script src="stats.js"></script>
   <!-- Supabase-Bibliothek; fehlt sie (offline), läuft die App lokal weiter -->

@@ -202,6 +202,7 @@ const Sync = (() => {
         id: e.id, user_id: user.id, date: e.date, hall: e.hall, scale: e.scale, grade: e.grade,
         result: e.result, attempts: e.attempts, styles: e.styles || [],
         photo_path: e.photoPath || null, ts: e.ts, tag: e.tag || null,
+        pid: e.pid || null, gone: !!e.gone,
       };
       let { error } = await sb.from("entries").upsert(row);
       if (error) throw error;
@@ -238,6 +239,8 @@ const Sync = (() => {
       };
       if (r.styles && r.styles.length) e.styles = r.styles;
       if (r.tag) e.tag = r.tag;
+      if (r.pid) e.pid = r.pid;
+      if (r.gone) e.gone = true;
       const note = noteMap.get(r.id);
       if (note) e.note = note;
       if (r.photo_path) { e.hasPhoto = true; e.photoPath = r.photo_path; }
@@ -479,7 +482,7 @@ const Sync = (() => {
     const since = new Date();
     since.setDate(since.getDate() - CMP_DAYS);
     const { data: rows, error: e2 } = await sb.from("entries")
-      .select("id,user_id,date,hall,scale,grade,result,attempts,styles,photo_path,ts,tag")
+      .select("id,user_id,date,hall,scale,grade,result,attempts,styles,photo_path,ts,tag,pid,gone")
       .in("user_id", ids)
       .gte("date", localDateStr(since))
       .order("date", { ascending: false })
@@ -748,9 +751,10 @@ const Sync = (() => {
         tops: tops.length,
         max: maxIdx,
         flashRate: rs.length ? flashes / rs.length : null,
-        avgAtt: tops.length ? tops.reduce((n, r) => n + (r.result === "flash" ? 1 : r.attempts), 0) / tops.length : null,
+        avgAtt: tops.length ? tops.reduce((n, r) => n + attemptsToTop(r, chainIdx), 0) / tops.length : null,
       };
     };
+    const chainIdx = buildChainIndex(gv.rows || []); // Projekte: Versuche über mehrere Tage
     const per = members.map((id) => ({ id, ...stat(rel.filter((r) => r.user_id === id)) }))
       .sort((a, b) => b.max - a.max || b.tops - a.tops);
 
@@ -834,7 +838,8 @@ const Sync = (() => {
     const main = h("div", { class: "entry-main" },
       h("div", { class: "feed-name", text: gv.profiles.get(r.user_id) || "?" }),
       h("div", { class: "entry-res " + r.result, text: RESULTS[r.result] },
-        TAGS[r.tag] ? h("span", { class: "tag-pill " + r.tag, text: TAGS[r.tag] }) : null),
+        TAGS[r.tag] ? h("span", { class: "tag-pill " + r.tag, text: TAGS[r.tag] }) : null,
+        r.gone ? h("span", { class: "tag-pill gone", text: "🚫 abgebaut" }) : null),
       h("div", { class: "entry-sub", text: `${v} · ${r.hall}` }),
       r.styles && r.styles.length ? h("div", { class: "entry-tags", text: r.styles.join(" · ") }) : null,
     );

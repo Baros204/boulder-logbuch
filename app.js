@@ -61,6 +61,7 @@ function defaultData() {
     halls: [],            // meine Hallen (Auswahl-Buttons)
     scale: "num",
     lastHall: null,
+    goals: [],            // persönliche Ziele (extras.js)
     // für sync.js:
     pendingDeletes: [],   // gelöschte Einträge, die der Server noch löschen muss
     ownerId: null,
@@ -170,6 +171,7 @@ const form = {
   attempts: 1,
   styles: [],
   tag: null,         // warmup / project / repeat
+  gone: false,       // Boulder abgebaut (nur bei „Nicht geschafft“)
   photo: null,       // komprimierter Blob
   photoUrl: null,    // Vorschau-URL
   keepPhoto: false,  // beim Bearbeiten: vorhandenes Foto des Eintrags behalten
@@ -364,9 +366,15 @@ function renderResultAndAttempts() {
   $("attemptsLabel").textContent = form.result === "fail" ? "Versuche" : "Versuche bis zum Top";
   $("btnMinus").disabled = form.result === "flash" || form.attempts <= minAttempts();
   $("btnPlus").disabled = form.result === "flash";
+  // „Boulder abgebaut“ gibt es nur bei „Nicht geschafft“
+  if (form.result !== "fail") form.gone = false;
+  $("goneField").hidden = form.result !== "fail";
+  $("btnGone").classList.toggle("selected", form.gone);
 }
 
 function minAttempts() {
+  // Folgetag eines Projekts: Top beim ersten Versuch des Tages ist kein Flash
+  if (form.result === "top" && editing && editing.pid) return 1;
   return form.result === "top" ? 2 : 1;
 }
 
@@ -485,17 +493,24 @@ function formatDay(dateStr) {
 function renderList() {
   const list = $("list");
   list.innerHTML = "";
-  $("count").textContent = data.entries.length ? `(${data.entries.length})` : "";
   syncCall("updateStatus");
+  renderProjects(); // extras.js
+
+  // Zeitraum-Auswahl (extras.js)
+  const range = periodRange();
+  const shown = range ? data.entries.filter((e) => e.date >= range[0] && e.date <= range[1]) : data.entries;
+  $("count").textContent = shown.length ? `(${shown.length})` : "";
+  renderPeriodBar(shown);
 
   if (!data.entries.length) {
     list.innerHTML = '<p class="empty">Noch keine Einträge. Tippe oben auf „+ Neuer Eintrag“.</p>';
     return;
   }
 
-  const sorted = [...data.entries].sort((a, b) =>
+  const sorted = [...shown].sort((a, b) =>
     a.date === b.date ? b.ts - a.ts : (a.date < b.date ? 1 : -1));
 
+  const idx = buildChainIndex(data.entries);
   const groups = new Map();
   sorted.forEach((e) => {
     if (!groups.has(e.date)) groups.set(e.date, []);
@@ -510,14 +525,21 @@ function renderList() {
     head.className = "day-head";
     head.innerHTML = `<span></span><span>${entries.length} Routen · ${tops} Tops</span>`;
     head.firstChild.textContent = formatDay(date);
+    const sumBtn = document.createElement("button");
+    sumBtn.type = "button";
+    sumBtn.className = "day-sum-btn";
+    sumBtn.textContent = "📊";
+    sumBtn.setAttribute("aria-label", "Zusammenfassung des Tages");
+    sumBtn.onclick = () => openDaySummary(date); // extras.js
+    head.appendChild(sumBtn);
     day.appendChild(head);
 
-    entries.forEach((e) => day.appendChild(renderEntry(e)));
+    entries.forEach((e) => day.appendChild(renderEntry(e, idx)));
     list.appendChild(day);
   });
 }
 
-function renderEntry(e) {
+function renderEntry(e, idx) {
   const row = document.createElement("div");
   row.className = "entry";
 
@@ -543,9 +565,20 @@ function renderEntry(e) {
     pill.textContent = TAGS[e.tag];
     res.appendChild(pill);
   }
+  if (e.gone) {
+    const pill = document.createElement("span");
+    pill.className = "tag-pill gone";
+    pill.textContent = "🚫 abgebaut";
+    res.appendChild(pill);
+  }
   const sub = document.createElement("div");
   sub.className = "entry-sub";
-  const v = e.attempts === 1 ? "1 Versuch" : `${e.attempts} Versuche`;
+  let v = e.attempts === 1 ? "1 Versuch" : `${e.attempts} Versuche`;
+  const chain = idx && idx.get(projectKey(e));
+  if (chain && chain.length > 1) {
+    const upTo = chain.slice(0, chain.indexOf(e) + 1).reduce((s, x) => s + x.attempts, 0);
+    v += ` (insgesamt ${upTo})`;
+  }
   sub.textContent = `${v} · ${e.hall}`;
   main.append(res, sub);
 
@@ -564,7 +597,7 @@ function renderEntry(e) {
 
   // Schnell nachtragen: nur bei „Nicht geschafft“ von heute bzw. den letzten 12 Stunden
   const recent = e.date === todayStr() || Date.now() - e.ts < 12 * 3600 * 1000;
-  if (e.result === "fail" && recent) {
+  if (e.result === "fail" && recent && !e.gone) {
     const acts = document.createElement("div");
     acts.className = "entry-actions";
     const more = document.createElement("button");
@@ -632,7 +665,7 @@ async function saveEntry() {
 
   const note = $("inpNote").value.trim();
   const entry = {
-    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    id: newId(),
     ts: Date.now(),
     date: $("inpDate").value || todayStr(),
     hall: form.hall,
@@ -643,6 +676,7 @@ async function saveEntry() {
   };
   if (form.styles.length) entry.styles = [...form.styles];
   if (form.tag) entry.tag = form.tag;
+  if (form.gone && form.result === "fail") entry.gone = true;
   if (note) entry.note = note;
 
   if (form.photo) {
@@ -690,6 +724,7 @@ function resetForm() {
   form.attempts = 1;
   form.styles = [];
   form.tag = null;
+  form.gone = false;
   $("inpNote").value = "";
   clearPhoto();
   renderGrades();
@@ -714,7 +749,8 @@ function closeForm() {
 // ---------- Bearbeiten ----------
 // Kleine Änderung direkt aus der Liste (+1 Versuch / Geschafft), mit „Rückgängig“
 function quickUpdate(e, changes, label) {
-  const before = { result: e.result, attempts: e.attempts };
+  const before = {};
+  Object.keys(changes).forEach((k) => { before[k] = e[k]; });
   Object.assign(e, changes);
   syncCall("entryChanged", { entry: e });
   saveData();
@@ -742,6 +778,7 @@ async function startEdit(e) {
   form.attempts = e.attempts;
   form.styles = [...(e.styles || [])];
   form.tag = e.tag || null;
+  form.gone = !!e.gone;
   $("inpDate").value = e.date;
   $("inpNote").value = e.note || "";
   clearPhoto();
@@ -826,6 +863,7 @@ async function saveEdit() {
   });
   if (form.styles.length) e.styles = [...form.styles]; else delete e.styles;
   if (form.tag) e.tag = form.tag; else delete e.tag;
+  if (form.gone && form.result === "fail") e.gone = true; else delete e.gone;
   if (note) e.note = note; else delete e.note;
 
   syncCall("entryChanged", { entry: e, photoRemoved });
@@ -1021,7 +1059,35 @@ function hallInfoEditor(g) {
   return wrap;
 }
 
+// Darstellung (theme.js)
+function renderThemeSettings() {
+  const t = loadTheme();
+  const modeBox = $("themeMode");
+  modeBox.innerHTML = "";
+  Object.entries(THEME_MODES).forEach(([key, label]) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip small-chip" + (t.mode === key ? " selected" : "");
+    b.textContent = label;
+    b.onclick = () => { saveTheme({ ...loadTheme(), mode: key }); renderThemeSettings(); };
+    modeBox.appendChild(b);
+  });
+  const colorBox = $("themeColors");
+  colorBox.innerHTML = "";
+  Object.entries(THEME_COLORS).forEach(([key, c]) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "swatch" + (t.color === key ? " selected" : "");
+    b.style.background = c.bar ? `linear-gradient(135deg, ${c.bar} 50%, ${c.sel} 50%)` : c.sel;
+    b.title = c.name;
+    b.setAttribute("aria-label", "Farbe " + c.name);
+    b.onclick = () => { saveTheme({ ...loadTheme(), color: key }); renderThemeSettings(); };
+    colorBox.appendChild(b);
+  });
+}
+
 function openSettings() {
+  renderThemeSettings();
   editingHall = null;
   renderHallManage();
   syncCall("renderAccount");
@@ -1077,6 +1143,13 @@ $("btnUndo").onclick = () => {
 };
 $("btnSettings").onclick = openSettings;
 $("btnNewEntry").onclick = openForm;
+$("btnGone").onclick = () => { form.gone = !form.gone; renderResultAndAttempts(); };
+$("btnDayShare").onclick = shareSummary; // extras.js
+$("periodPrev").onclick = () => stepPeriod(-1);
+$("periodNext").onclick = () => stepPeriod(1);
+$("periodDate").onchange = () => { if ($("periodDate").value) { period.anchor = $("periodDate").value; renderList(); } };
+$("periodFrom").onchange = () => { period.from = $("periodFrom").value || null; renderList(); };
+$("periodTo").onchange = () => { period.to = $("periodTo").value || null; renderList(); };
 $("btnFormClose").onclick = () => (editing ? cancelEdit() : closeForm());
 
 // ---------- Willkommen (nur beim ersten Öffnen) ----------
@@ -1108,3 +1181,8 @@ renderList();
 try {
   if (!localStorage.getItem(WELCOME_KEY)) showWelcome();
 } catch (err) { /* ohne Speicher keine Willkommensseite */ }
+
+// Offline-Start (nur über https, nicht beim lokalen Öffnen der Datei)
+if ("serviceWorker" in navigator && location.protocol === "https:") {
+  navigator.serviceWorker.register("sw.js").catch((err) => console.warn("Offline-Modus nicht verfügbar:", err));
+}

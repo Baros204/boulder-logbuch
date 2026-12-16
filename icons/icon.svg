@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="g" cx="40%" cy="35%" r="70%">
+      <stop offset="0" stop-color="#ffb347"/><stop offset=".7" stop-color="#f08a00"/><stop offset="1" stop-color="#c46d00"/>
+    </radialGradient>
+    <pattern id="holes" width="64" height="64" patternUnits="userSpaceOnUse">
+      <circle cx="32" cy="32" r="4" fill="#3a4955"/>
+    </pattern>
+  </defs>
+  <rect width="512" height="512" fill="#1f2a33"/>
+  <rect width="512" height="512" fill="url(#holes)"/>
+  <path d="M118,300 C96,220 150,130 250,118 C350,106 420,170 408,250 C398,318 350,350 300,352 C262,354 250,330 214,342 C170,356 132,346 118,300 Z"
+        fill="url(#g)" stroke="#7a4300" stroke-width="10"/>
+  <path d="M170,190 C200,160 250,150 290,156" fill="none" stroke="#ffd59a" stroke-width="14" stroke-linecap="round" opacity=".7"/>
+  <circle cx="262" cy="250" r="30" fill="#5a3300"/>
+  <circle cx="262" cy="250" r="16" fill="#9aa6ae"/>
+  <path d="M252,250 h20 M262,240 v20" stroke="#4a555e" stroke-width="5"/>
+  <circle cx="150" cy="420" r="10" fill="#fff" opacity=".35"/>
+  <circle cx="180" cy="436" r="6" fill="#fff" opacity=".25"/>
+  <circle cx="380" cy="410" r="8" fill="#fff" opacity=".3"/>
+</svg>
