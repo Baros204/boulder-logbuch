@@ -131,6 +131,7 @@ const Sync = (() => {
     try {
       await push();
       await pull();
+      await refreshHalls();
       lastError = null;
       lastFullSync = Date.now();
     } catch (err) {
@@ -225,12 +226,106 @@ const Sync = (() => {
     renderHalls();
   }
 
+  // ---------- Gemeinsame Hallen ----------
+  const hallKeyOf = (n) => hallKey(n); // aus app.js
+
+  async function fetchHalls() {
+    let { data: rows, error } = await sb.from("halls").select("id,name,scale,address,website,created_by").order("name");
+    if (error) {
+      // Adress-Erweiterung (supabase-hallen-adresse.sql) evtl. noch nicht ausgeführt
+      ({ data: rows, error } = await sb.from("halls").select("id,name,scale,created_by").order("name"));
+    }
+    if (error) return null; // Tabelle fehlt (supabase-hallen.sql noch nicht ausgeführt) → Funktion aus
+    data.globalHalls = rows;
+    return rows;
+  }
+
+  // Häufigste Skala meiner Einträge in dieser Halle
+  function guessScale(name) {
+    const count = {};
+    data.entries.filter((e) => e.hall === name).forEach((e) => { count[e.scale] = (count[e.scale] || 0) + 1; });
+    const best = Object.entries(count).sort((a, b) => b[1] - a[1])[0];
+    return data.hallScales[name] || (best && best[0]) || data.scale;
+  }
+
+  async function refreshHalls() {
+    if (!(await fetchHalls())) return;
+    const known = () => new Map(data.globalHalls.map((g) => [hallKeyOf(g.name), g]));
+
+    // 1) Offline angelegte Hallen und – einmalig – alle bisherigen eigenen Hallen übernehmen
+    const toCreate = data.pendingHalls.map((p) => ({ name: p.name, scale: p.scale, address: p.address, website: p.website }));
+    if (!data.hallsMigrated) {
+      data.halls.forEach((n) => toCreate.push({ name: n, scale: guessScale(n) }));
+    }
+    let created = false;
+    for (const c of toCreate) {
+      if (known().has(hallKeyOf(c.name)) || hallKeyOf(c.name).length < 2) continue;
+      const { error } = await sb.rpc("create_hall", hallArgs(c));
+      if (error) console.warn("Halle nicht angelegt:", c.name, error.message);
+      created = true;
+    }
+    if (created) await fetchHalls();
+    data.pendingHalls = [];
+    data.hallsMigrated = true;
+
+    // 2) Meine Hallen an die gemeinsame Schreibweise angleichen; verschwundene entfernen
+    const map = known();
+    const mine = [];
+    data.halls.forEach((n) => {
+      const g = map.get(hallKeyOf(n));
+      if (!g) return; // vom Admin gelöscht oder umbenannt
+      if (g.name !== n) {
+        data.entries.forEach((e) => { if (e.hall === n) { e.hall = g.name; e.synced = false; } });
+        if (form.hall === n) form.hall = g.name;
+        if (data.lastHall === n) data.lastHall = g.name;
+      }
+      if (!mine.includes(g.name)) mine.push(g.name);
+    });
+    // Hallen aus meinen Einträgen (z. B. nach Umbenennung durch den Admin) ergänzen
+    data.entries.forEach((e) => {
+      if (map.has(hallKeyOf(e.hall)) && !mine.includes(map.get(hallKeyOf(e.hall)).name)) {
+        mine.push(map.get(hallKeyOf(e.hall)).name);
+      }
+    });
+    data.halls = mine;
+    data.hallScales = {};
+    if (form.hall && !mine.includes(form.hall)) form.hall = mine[0] || null;
+    saveData();
+
+    if (form.hall) selectHall(form.hall); // Skala ggf. umstellen, rendert die Buttons neu
+    else { renderHalls(); updateSave(); }
+    renderList();
+    if (data.entries.some((e) => !e.synced)) schedule(); // angeglichene Namen hochladen
+    if ($("dlgSettings").open) { renderAccount(); renderHallManage(); }
+  }
+
+  // Adresse/Website nur mitschicken, wenn vorhanden (funktioniert so auch vor der Adress-Erweiterung)
+  function hallArgs({ name, scale, address, website }) {
+    const args = { p_name: name, p_scale: scale };
+    if (address) args.p_address = address;
+    if (website) args.p_website = website;
+    return args;
+  }
+
+  async function createHall(hall) {
+    const { data: row, error } = await sb.rpc("create_hall", hallArgs(hall));
+    if (error) throw new Error(niceError(error));
+    data.globalHalls.push(row);
+    saveData();
+    return row;
+  }
+
   // ---------- Konto ----------
   async function setUser(authUser) {
     user = {
       id: authUser.id,
       username: (authUser.user_metadata && authUser.user_metadata.username) || "?",
+      isAdmin: false,
     };
+    try {
+      const { data: prof } = await sb.from("profiles").select("is_admin").eq("id", user.id).maybeSingle();
+      user.isAdmin = !!(prof && prof.is_admin);
+    } catch (err) { /* Spalte fehlt noch → kein Admin */ }
     // Reste eines anderen Kontos auf diesem Gerät nicht vermischen
     if (data.ownerId && data.ownerId !== user.id) {
       data.entries = data.entries.filter((e) => !e.synced);
@@ -288,6 +383,8 @@ const Sync = (() => {
     renderList();
     updateStatus();
     renderGroupView();
+    renderAccount();
+    renderHallManage(); // aus app.js
   }
 
   // ---------- Gruppen: Daten ----------
@@ -299,6 +396,7 @@ const Sync = (() => {
     feed: [],             // Einträge der Gruppe (30 Tage)
     photoUrls: new Map(), // photo_path → signierte URL
     loading: false,
+    editHall: null,       // Admin: gerade bearbeitete Halle
     error: null,
   };
 
@@ -395,11 +493,14 @@ const Sync = (() => {
       return;
     }
     if (!user) {
-      root.append(loginCard());
+      root.append(card(
+        h("h3", { text: "Gruppen" }),
+        h("p", { class: "small", text: "Um Gruppen zu nutzen, melde dich in den Einstellungen (⚙ oben rechts) an oder erstelle dort ein Konto." }),
+        button("Zur Anmeldung", "save-btn", () => openSettings()), // aus app.js
+      ));
       return;
     }
 
-    root.append(accountCard());
     if (gv.error) root.append(h("p", { class: "group-error", text: gv.error }));
 
     gv.memberships.filter((m) => m.status === "invited").forEach((m) => root.append(inviteCard(m)));
@@ -409,10 +510,46 @@ const Sync = (() => {
     if (sel) {
       root.append(rankingCard(), feedCard(), membersCard(sel));
     }
-    updateStatus();
   }
 
-  function loginCard() {
+  // ---------- Konto in den Einstellungen ----------
+  function renderAccount() {
+    const box = $("accountBox");
+    const admin = $("adminBox");
+    if (!box) return;
+    box.innerHTML = "";
+    if (admin) admin.innerHTML = "";
+
+    if (!configured) {
+      box.append(h("p", { class: "small", text: "Der Server ist nicht eingerichtet. Das Logbuch speichert nur auf diesem Gerät." }));
+      return;
+    }
+    if (!sb) {
+      box.append(h("p", { class: "small", text: "Keine Verbindung zum Server. Deine Einträge werden auf dem Gerät gespeichert und später hochgeladen." }));
+      return;
+    }
+    if (!user) {
+      box.append(loginForm());
+      return;
+    }
+    box.append(
+      h("div", { class: "acc-row" },
+        h("div", {},
+          h("div", { class: "acc-name" }, "Angemeldet als ", h("strong", { text: user.username })),
+          h("div", { class: "small", id: "accSync", text: statusText() }),
+        ),
+        button("Abmelden", "link-btn", logout),
+      ),
+      button("↻ Jetzt synchronisieren", "secondary-btn", async () => {
+        await sync();
+        renderAccount();
+        renderHallManage(); // aus app.js
+      }),
+    );
+    if (admin && user.isAdmin && data.globalHalls.length) admin.append(hallAdminSection());
+  }
+
+  function loginForm() {
     const name = h("input", {
       type: "text", class: "text-input", placeholder: "Benutzername", autocomplete: "username",
       autocapitalize: "none", autocorrect: "off", spellcheck: "false", "aria-label": "Benutzername",
@@ -427,8 +564,9 @@ const Sync = (() => {
       btn.disabled = true;
       try {
         await fn(name.value, pw.value);
-        renderGroupView();
-        loadGroups();
+        renderAccount();
+        renderHallManage(); // aus app.js
+        if (!$("viewGroup").hidden) openGroupView();
       } catch (e) {
         err.textContent = niceError(e);
         btn.disabled = false;
@@ -436,24 +574,14 @@ const Sync = (() => {
     };
     const bLogin = button("Anmelden", "save-btn", () => run(login, bLogin));
     const bReg = button("Neues Konto erstellen", "secondary-btn", () => run(register, bReg));
-    return card(
-      h("h3", { text: "Konto" }),
-      h("p", { class: "small", text: "Mit einem Konto werden deine Einträge auf dem Server gesichert und du kannst sie in Gruppen mit Freunden teilen. Ohne Konto funktioniert das Logbuch wie bisher nur auf diesem Gerät." }),
+    // Enter im Formular soll anmelden, nicht den Dialog schließen
+    [name, pw].forEach((i) => {
+      i.onkeydown = (ev) => { if (ev.key === "Enter") { ev.preventDefault(); bLogin.click(); } };
+    });
+    return h("div", { class: "login-form" },
+      h("p", { class: "small", text: "Mit einem Konto werden deine Einträge gesichert und du kannst sie in Gruppen mit Freunden teilen. Ohne Konto funktioniert das Logbuch nur auf diesem Gerät." }),
       name, pw, err, bLogin, bReg,
       h("p", { class: "small", text: "Neues Konto: Benutzername frei wählen (3–20 Zeichen, a–z, 0–9, . _ -). Ein vergessenes Passwort kann nur die Person zurücksetzen, die den Server betreut." }),
-    );
-  }
-
-  function accountCard() {
-    return card(
-      h("div", { class: "acc-row" },
-        h("div", {},
-          h("div", { class: "acc-name" }, "Angemeldet als ", h("strong", { text: user.username })),
-          h("div", { class: "small", id: "accSync", text: statusText() }),
-        ),
-        button("Abmelden", "link-btn", logout),
-      ),
-      button(gv.loading ? "Lädt …" : "↻ Aktualisieren", "secondary-btn", async () => { await sync(); await loadGroups(); }),
     );
   }
 
@@ -490,6 +618,7 @@ const Sync = (() => {
         return res;
       });
     }));
+    chips.append(button(gv.loading ? "Lädt …" : "↻", "chip", async () => { await sync(); await loadGroups(); }));
     return card(
       h("h3", { text: "Meine Gruppen" }),
       groups.length ? null : h("p", { class: "small", text: "Du bist noch in keiner Gruppe. Erstelle eine und lade Freunde per Benutzername ein." }),
@@ -623,6 +752,63 @@ const Sync = (() => {
     return c;
   }
 
+  // Nur für Admins (in den Einstellungen): Name, Skala, Adresse, Website ändern, ungenutzte löschen
+  function hallAdminSection() {
+    const c = h("div", { class: "admin-section" },
+      h("h3", { class: "settings-h", text: "Alle Hallen verwalten (Admin)" }),
+      h("p", { class: "small", text: "Änderungen gelten für alle. Beim Umbenennen werden alle Einträge mitgeändert. Bei einer neuen Skala behalten alte Einträge ihre bisherige Skala." }),
+    );
+    const rerender = () => { renderAccount(); renderHallManage(); };
+    const run = async (fn) => {
+      try {
+        const { error } = await fn();
+        if (error) throw error;
+      } catch (err) {
+        alert(niceError(err));
+      }
+      gv.editHall = null;
+      await sync();
+      rerender();
+    };
+    const noEnter = (i) => { i.onkeydown = (ev) => { if (ev.key === "Enter") ev.preventDefault(); }; return i; };
+
+    data.globalHalls.forEach((hall) => {
+      if (gv.editHall !== hall.id) {
+        c.append(h("div", { class: "member-row" },
+          h("span", {}, hall.name,
+            h("span", { class: "member-extra", text: ` · ${SCALES[hall.scale] ? SCALES[hall.scale].name : hall.scale}` })),
+          button("Bearbeiten", "link-btn", () => { gv.editHall = hall.id; rerender(); }),
+        ));
+        return;
+      }
+      const name = noEnter(h("input", { type: "text", class: "text-input", value: hall.name, "aria-label": "Hallenname" }));
+      const sel = h("select", { class: "text-input", "aria-label": "Skala" },
+        Object.keys(SCALES).map((k) => h("option", { value: k, selected: k === hall.scale, text: SCALES[k].name })));
+      const addr = noEnter(h("input", { type: "text", class: "text-input", value: hall.address || "", placeholder: "Adresse", "aria-label": "Adresse" }));
+      const web = noEnter(h("input", { type: "url", class: "text-input", value: hall.website || "", placeholder: "Website", "aria-label": "Website" }));
+      c.append(h("div", { class: "hall-edit" },
+        name, sel, addr, web,
+        h("div", { class: "btn-row" },
+          button("Speichern", "save-btn", () => {
+            const n = name.value.trim();
+            if (n.length < 2) { alert("Der Name ist zu kurz."); return; }
+            const w = normalizeWebsite(web.value); // aus app.js
+            if (w && !safeWebsite(w)) { alert("Die Website-Adresse sieht nicht gültig aus."); return; }
+            run(() => sb.rpc("admin_update_hall", {
+              p_id: hall.id, p_name: n, p_scale: sel.value, p_address: addr.value.trim(), p_website: w,
+            }));
+          }),
+          button("Abbrechen", "secondary-btn", () => { gv.editHall = null; rerender(); }),
+        ),
+        button("Halle löschen", "danger-btn", () => {
+          if (!confirm(`„${hall.name}“ löschen? Geht nur, wenn keine Einträge sie verwenden.`)) return;
+          run(() => sb.rpc("admin_delete_hall", { p_id: hall.id }));
+        }),
+      ));
+    });
+    return c;
+  }
+
   function openGroupView() {
     renderGroupView();
     if (user) loadGroups();
@@ -647,5 +833,18 @@ const Sync = (() => {
 
   init();
 
-  return { entryAdded, entryRemoved, fetchPhoto, openGroupView, updateStatus };
+  const canUseServer = () => !!(sb && user && navigator.onLine);
+  const canEditHall = (hall) => !!(user && hall && (user.isAdmin || hall.created_by === user.id));
+
+  async function updateHallInfo({ id, address, website }) {
+    const { error } = await sb.rpc("update_hall_info", { p_id: id, p_address: address, p_website: website });
+    if (error) throw new Error(niceError(error));
+    await fetchHalls();
+    saveData();
+  }
+
+  return {
+    entryAdded, entryRemoved, fetchPhoto, openGroupView, updateStatus, renderAccount,
+    createHall, canUseServer, canEditHall, updateHallInfo, schedule,
+  };
 })();

@@ -333,12 +333,19 @@ function termCard(t) {
   const img = document.createElement("img");
   img.alt = t.de;
   img.loading = "lazy";
+  // Reihenfolge: eigenes Foto (bilder/<id>.jpg) → Skizze (bilder/skizzen/<id>.svg) → Platzhalter
+  const sources = [`bilder/${t.id}.jpg`, `bilder/skizzen/${t.id}.svg`];
   img.onerror = () => {
+    sources.shift();
+    if (sources.length) {
+      img.src = sources[0];
+      return;
+    }
     img.remove();
     fig.classList.add("empty");
     fig.textContent = "Platz für ein Bild";
   };
-  img.src = `bilder/${t.id}.jpg`;
+  img.src = sources[0];
   fig.appendChild(img);
 
   const h = document.createElement("h3");

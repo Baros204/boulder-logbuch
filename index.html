@@ -142,20 +142,37 @@
     <button type="button" id="btnUndo">Rückgängig</button>
   </div>
 
-  <dialog id="dlgSettings">
+  <dialog id="dlgSettings" class="settings-dialog">
     <form method="dialog">
       <h2>Einstellungen</h2>
-      <p class="label">Skala für den Grad</p>
-      <div class="scale-options">
-        <label class="radio"><input type="radio" name="scale" value="fb"> Fb (Fontainebleau)</label>
-        <label class="radio"><input type="radio" name="scale" value="v"> V-Skala</label>
-        <label class="radio"><input type="radio" name="scale" value="num"> 1 bis 9</label>
-        <label class="radio"><input type="radio" name="scale" value="color"> Hallenfarben</label>
-      </div>
-      <p class="small">Bereits gespeicherte Einträge behalten ihre ursprüngliche Skala.</p>
-      <p class="label">Gespeicherte Hallen</p>
+
+      <h3 class="settings-h">Konto</h3>
+      <div id="accountBox"></div>
+
+      <h3 class="settings-h">Meine Hallen</h3>
+      <p class="small">📍 Route · 🌐 Website · ✎ Adresse bearbeiten (wer die Halle angelegt hat) · ✕ nur aus deiner Auswahl entfernen. Die Skala legt jede Halle fest.</p>
       <div id="hallManage" class="hall-manage"></div>
+
+      <div id="adminBox"></div>
+
       <button value="close" class="save-btn">Fertig</button>
+    </form>
+  </dialog>
+
+  <dialog id="dlgHall" class="hall-dialog">
+    <form method="dialog">
+      <h2>Halle wählen</h2>
+      <input type="search" id="hallSearch" class="text-input" placeholder="Halle suchen …" aria-label="Halle suchen" autocomplete="off">
+      <div id="hallResults" class="hall-results"></div>
+      <div id="hallNew" class="hall-new" hidden>
+        <p class="label">Neue Halle „<span id="hallNewName"></span>“ anlegen – welche Skala nutzt sie?</p>
+        <div id="hallNewScale" class="chips"></div>
+        <input type="text" id="hallNewAddress" class="text-input" placeholder="Adresse (optional)" aria-label="Adresse" autocomplete="off">
+        <input type="url" id="hallNewWebsite" class="text-input" placeholder="Website (optional)" aria-label="Website" autocomplete="off">
+        <button type="button" id="btnHallCreate" class="save-btn">Halle anlegen</button>
+      </div>
+      <p id="hallError" class="form-error"></p>
+      <button value="close" class="secondary-btn">Abbrechen</button>
     </form>
   </dialog>
 

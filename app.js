@@ -48,17 +48,28 @@ const PHOTO_QUALITY = 0.7;
 // ---------- Speicher: Einträge (localStorage) ----------
 const STORE_KEY = "boulderlog.v1";
 
+function defaultData() {
+  return {
+    entries: [],
+    halls: [],            // meine Hallen (Auswahl-Buttons)
+    scale: "num",
+    lastHall: null,
+    // für sync.js:
+    pendingDeletes: [],   // gelöschte Einträge, die der Server noch löschen muss
+    ownerId: null,
+    globalHalls: [],      // gemeinsame Hallenliste vom Server [{id, name, scale}]
+    hallScales: {},       // Skala von Hallen, die noch nicht auf dem Server sind
+    pendingHalls: [],     // offline angelegte Hallen [{name, scale}]
+    hallsMigrated: false, // bisherige Hallen einmalig in die gemeinsame Liste übernommen?
+  };
+}
+
 function loadData() {
   try {
     const d = JSON.parse(localStorage.getItem(STORE_KEY));
-    if (d && Array.isArray(d.entries)) {
-      return {
-        entries: d.entries, halls: d.halls || [], scale: d.scale || "num", lastHall: d.lastHall || null,
-        pendingDeletes: d.pendingDeletes || [], ownerId: d.ownerId || null, // für sync.js
-      };
-    }
+    if (d && Array.isArray(d.entries)) return Object.assign(defaultData(), d);
   } catch (e) { /* ignorieren, mit leeren Daten starten */ }
-  return { entries: [], halls: [], scale: "num", lastHall: null, pendingDeletes: [], ownerId: null };
+  return defaultData();
 }
 
 function saveData() {
@@ -172,25 +183,143 @@ function renderHalls() {
     b.type = "button";
     b.className = "chip" + (form.hall === h ? " selected" : "");
     b.textContent = h;
-    b.onclick = () => { form.hall = h; renderHalls(); updateSave(); };
+    b.onclick = () => selectHall(h);
     box.appendChild(b);
   });
   const add = document.createElement("button");
   add.type = "button";
   add.className = "chip add";
-  add.textContent = "+ Neue Halle";
-  add.onclick = addHall;
+  add.textContent = "+ Halle";
+  add.onclick = openHallDialog;
   box.appendChild(add);
 }
 
-function addHall() {
-  const name = (prompt("Name der Halle:") || "").trim();
-  if (!name) return;
-  if (!data.halls.includes(name)) data.halls.push(name);
+// ---------- Hallen: gemeinsame Liste mit fester Skala ----------
+// Vergleichsschlüssel wie auf dem Server: „Monkey Spot MG“ = „MonkeySpot.mg“
+const hallKey = (n) => (n || "").toLowerCase().replace(/[^a-z0-9äöüß]/g, "");
+
+function hallScale(name) {
+  const g = data.globalHalls.find((x) => x.name === name);
+  return g ? g.scale : (data.hallScales[name] || null);
+}
+
+// Halle auswählen; hat sie eine feste Skala, stellt sich die App darauf um
+function selectHall(name) {
   form.hall = name;
+  const s = hallScale(name);
+  if (s && SCALES[s] && s !== data.scale) {
+    data.scale = s;
+    form.grade = null;
+    renderGrades();
+  }
   saveData();
   renderHalls();
   updateSave();
+}
+
+function addMyHall(name) {
+  if (!data.halls.includes(name)) data.halls.push(name);
+  selectHall(name);
+}
+
+let newHallScale = "num";
+
+function openHallDialog() {
+  $("hallSearch").value = "";
+  $("hallNewAddress").value = "";
+  $("hallNewWebsite").value = "";
+  $("hallError").textContent = "";
+  newHallScale = data.scale;
+  renderHallDialog();
+  $("dlgHall").showModal();
+}
+
+function renderHallDialog() {
+  const q = $("hallSearch").value.trim();
+  const qk = hallKey(q);
+  const res = $("hallResults");
+  res.innerHTML = "";
+
+  const matches = data.globalHalls
+    .filter((x) => !qk || hallKey(x.name).includes(qk))
+    .sort((a, b) => a.name.localeCompare(b.name, "de"));
+  matches.slice(0, 30).forEach((x) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "hall-result";
+    const name = document.createElement("span");
+    name.textContent = x.name + (data.halls.includes(x.name) ? " ✓" : "");
+    const scale = document.createElement("small");
+    scale.textContent = SCALES[x.scale] ? SCALES[x.scale].name : "";
+    b.append(name, scale);
+    b.onclick = () => { addMyHall(x.name); $("dlgHall").close(); };
+    const route = document.createElement("a");
+    route.className = "hall-link";
+    route.href = mapsUrl(x.name);
+    route.target = "_blank";
+    route.rel = "noopener";
+    route.textContent = "📍";
+    route.setAttribute("aria-label", `Route zu ${x.name}`);
+    const row = document.createElement("div");
+    row.className = "hall-result-row";
+    row.append(b, route);
+    res.appendChild(row);
+  });
+  if (!data.globalHalls.length) {
+    const p = document.createElement("p");
+    p.className = "small";
+    p.textContent = "Die gemeinsame Hallenliste erscheint, sobald du angemeldet und online bist. Du kannst trotzdem eine Halle anlegen.";
+    res.appendChild(p);
+  } else if (qk && !matches.length) {
+    const p = document.createElement("p");
+    p.className = "small";
+    p.textContent = "Keine passende Halle gefunden.";
+    res.appendChild(p);
+  }
+
+  // Neue Halle nur anbieten, wenn es sie (auch in anderer Schreibweise) noch nicht gibt
+  const exists = data.globalHalls.some((x) => hallKey(x.name) === qk);
+  $("hallNew").hidden = qk.length < 2 || exists;
+  $("hallNewName").textContent = q;
+  const chips = $("hallNewScale");
+  chips.innerHTML = "";
+  Object.keys(SCALES).forEach((k) => {
+    const c = document.createElement("button");
+    c.type = "button";
+    c.className = "chip small-chip" + (k === newHallScale ? " selected" : "");
+    c.textContent = SCALES[k].name;
+    c.onclick = () => { newHallScale = k; renderHallDialog(); };
+    chips.appendChild(c);
+  });
+}
+
+async function createHallFromDialog() {
+  const name = $("hallSearch").value.trim();
+  const address = $("hallNewAddress").value.trim();
+  const website = normalizeWebsite($("hallNewWebsite").value);
+  const btn = $("btnHallCreate");
+  $("hallError").textContent = "";
+  if (website && !safeWebsite(website)) {
+    $("hallError").textContent = "Die Website-Adresse sieht nicht gültig aus.";
+    return;
+  }
+  btn.disabled = true;
+  try {
+    if (syncCall("canUseServer")) {
+      const hall = await syncCall("createHall", { name, scale: newHallScale, address, website });
+      addMyHall(hall.name);
+    } else {
+      // Offline oder ohne Konto: lokal merken, wird beim nächsten Sync angelegt
+      data.pendingHalls.push({ name, scale: newHallScale, address, website });
+      data.hallScales[name] = newHallScale;
+      addMyHall(name);
+      syncCall("schedule");
+    }
+    $("dlgHall").close();
+  } catch (err) {
+    $("hallError").textContent = err.message || "Halle konnte nicht angelegt werden.";
+  }
+  btn.disabled = false;
 }
 
 function renderGrades() {
@@ -542,24 +671,92 @@ function hideToast() {
 }
 
 // ---------- Einstellungen ----------
+const globalHall = (name) => data.globalHalls.find((x) => x.name === name) || null;
+
+// Link zur Karten-App: iPhone/iPad → Apple Karten, sonst Google Maps.
+// Es wird nichts im Hintergrund abgefragt; Daten gehen erst beim Antippen an den Kartendienst.
+function mapsUrl(name) {
+  const g = globalHall(name);
+  const q = encodeURIComponent(g && g.address ? g.address : name);
+  return /iPhone|iPad|iPod/.test(navigator.userAgent)
+    ? `https://maps.apple.com/?q=${q}`
+    : `https://www.google.com/maps/search/?api=1&query=${q}`;
+}
+
+// Website nur als echte http(s)-Adresse verwenden (keine „javascript:“-Links)
+function safeWebsite(url) {
+  return /^https?:\/\/\S+$/i.test(url || "") ? url : null;
+}
+
+function normalizeWebsite(url) {
+  const u = (url || "").trim();
+  if (!u) return "";
+  return /^https?:\/\//i.test(u) ? u : "https://" + u;
+}
+
+let editingHall = null; // Name der Halle, deren Adresse gerade bearbeitet wird
+
 function renderHallManage() {
   const box = $("hallManage");
   box.innerHTML = "";
   if (!data.halls.length) {
-    box.innerHTML = '<p class="small">Noch keine Hallen.</p>';
+    box.innerHTML = '<p class="small">Noch keine Hallen. Füge eine über „+ Halle“ beim Eintragen hinzu.</p>';
     return;
   }
   data.halls.forEach((h) => {
+    const g = globalHall(h);
+    const item = document.createElement("div");
+    item.className = "hall-item-wrap";
+
     const row = document.createElement("div");
     row.className = "hall-item";
-    const name = document.createElement("span");
+    const info = document.createElement("div");
+    info.className = "hall-info";
+    const name = document.createElement("div");
+    name.className = "hall-name";
     name.textContent = h;
+    const sub = document.createElement("div");
+    sub.className = "small";
+    const scale = hallScale(h);
+    sub.textContent = [scale && SCALES[scale] ? SCALES[scale].name : null, g && g.address].filter(Boolean).join(" · ");
+    info.append(name, sub);
+
+    const actions = document.createElement("div");
+    actions.className = "hall-actions";
+    const route = document.createElement("a");
+    route.className = "hall-link";
+    route.href = mapsUrl(h);
+    route.target = "_blank";
+    route.rel = "noopener";
+    route.textContent = "📍";
+    route.setAttribute("aria-label", `Route zu ${h}`);
+    actions.appendChild(route);
+    const site = g && safeWebsite(g.website);
+    if (site) {
+      const web = document.createElement("a");
+      web.className = "hall-link";
+      web.href = site;
+      web.target = "_blank";
+      web.rel = "noopener";
+      web.textContent = "🌐";
+      web.setAttribute("aria-label", `Website von ${h}`);
+      actions.appendChild(web);
+    }
+    if (g && syncCall("canEditHall", g)) {
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.textContent = "✎";
+      edit.setAttribute("aria-label", `Adresse von ${h} bearbeiten`);
+      edit.onclick = () => { editingHall = editingHall === h ? null : h; renderHallManage(); };
+      actions.appendChild(edit);
+    }
     const del = document.createElement("button");
     del.type = "button";
-    del.setAttribute("aria-label", `${h} entfernen`);
+    del.className = "hall-remove";
+    del.setAttribute("aria-label", `${h} aus meiner Auswahl entfernen`);
     del.textContent = "✕";
     del.onclick = () => {
-      if (!confirm(`„${h}“ aus der Auswahl entfernen? Bestehende Einträge bleiben erhalten.`)) return;
+      if (!confirm(`„${h}“ aus deiner Auswahl entfernen? Bestehende Einträge bleiben erhalten.`)) return;
       data.halls = data.halls.filter((x) => x !== h);
       if (form.hall === h) form.hall = data.halls[0] || null;
       if (data.lastHall === h) data.lastHall = null;
@@ -568,16 +765,56 @@ function renderHallManage() {
       renderHalls();
       updateSave();
     };
-    row.append(name, del);
-    box.appendChild(row);
+    actions.appendChild(del);
+    row.append(info, actions);
+    item.appendChild(row);
+
+    if (editingHall === h && g) item.appendChild(hallInfoEditor(g));
+    box.appendChild(item);
   });
 }
 
+// Adresse und Website bearbeiten (für Ersteller und Admins)
+function hallInfoEditor(g) {
+  const wrap = document.createElement("div");
+  wrap.className = "hall-edit";
+  const addr = document.createElement("input");
+  addr.type = "text";
+  addr.className = "text-input";
+  addr.placeholder = "Adresse, z. B. Musterstraße 1, 41061 Mönchengladbach";
+  addr.value = g.address || "";
+  const web = document.createElement("input");
+  web.type = "url";
+  web.className = "text-input";
+  web.placeholder = "Website (optional)";
+  web.value = g.website || "";
+  [addr, web].forEach((i) => { i.onkeydown = (ev) => { if (ev.key === "Enter") ev.preventDefault(); }; });
+  const err = document.createElement("p");
+  err.className = "form-error";
+  const save = document.createElement("button");
+  save.type = "button";
+  save.className = "save-btn";
+  save.textContent = "Speichern";
+  save.onclick = async () => {
+    save.disabled = true;
+    err.textContent = "";
+    try {
+      await syncCall("updateHallInfo", { id: g.id, address: addr.value.trim(), website: normalizeWebsite(web.value) });
+      editingHall = null;
+      renderHallManage();
+    } catch (e) {
+      err.textContent = e.message || "Speichern fehlgeschlagen.";
+      save.disabled = false;
+    }
+  };
+  wrap.append(addr, web, err, save);
+  return wrap;
+}
+
 function openSettings() {
-  document.querySelectorAll('input[name="scale"]').forEach((r) => {
-    r.checked = r.value === data.scale;
-  });
+  editingHall = null;
   renderHallManage();
+  syncCall("renderAccount");
   $("dlgSettings").showModal();
 }
 
@@ -630,18 +867,15 @@ $("btnUndo").onclick = () => {
 };
 $("btnSettings").onclick = openSettings;
 
-document.querySelectorAll('input[name="scale"]').forEach((r) => {
-  r.onchange = () => {
-    data.scale = r.value;
-    form.grade = null;
-    saveData();
-    renderGrades();
-    updateSave();
-  };
+$("hallSearch").oninput = renderHallDialog;
+["hallSearch", "hallNewAddress", "hallNewWebsite"].forEach((id) => {
+  $(id).onkeydown = (ev) => { if (ev.key === "Enter") ev.preventDefault(); };
 });
+$("btnHallCreate").onclick = createHallFromDialog;
 
 // ---------- Start ----------
 $("inpDate").value = todayStr();
+if (form.hall && hallScale(form.hall) && SCALES[hallScale(form.hall)]) data.scale = hallScale(form.hall);
 renderHalls();
 renderGrades();
 renderResultAndAttempts();
