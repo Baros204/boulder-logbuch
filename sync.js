@@ -99,10 +99,26 @@ const Sync = (() => {
     schedule();
   }
 
+  // Pfad des Fotos auf dem Server (auch wenn es nach einem Austausch noch nicht neu hochgeladen ist)
+  function serverPhotoPath(e) {
+    if (e.photoPath) return e.photoPath;
+    return e.hasPhoto && user ? `${user.id}/${e.id}.jpg` : null;
+  }
+
   function entryRemoved(e) {
     if (configured) {
       const pd = data.pendingDeletes || (data.pendingDeletes = []);
-      pd.push({ id: e.id, photoPath: e.photoPath || null });
+      pd.push({ id: e.id, photoPath: serverPhotoPath(e) });
+    }
+    schedule();
+  }
+
+  // Eintrag wurde bearbeitet → beim nächsten Abgleich neu hochladen (upsert)
+  function entryChanged({ entry, photoRemoved }) {
+    entry.synced = false;
+    if (photoRemoved && configured) {
+      const path = entry.photoPath || (user ? `${user.id}/${entry.id}.jpg` : null);
+      if (path) (data.pendingPhotoDeletes || (data.pendingPhotoDeletes = [])).push(path);
     }
     schedule();
   }
@@ -154,6 +170,16 @@ const Sync = (() => {
       const { error } = await sb.from("entries").delete().eq("id", d.id);
       if (error) throw error;
       if (pd[0] === d) pd.shift();
+      saveData();
+    }
+
+    // entfernte Fotos bearbeiteter Einträge
+    const ppd = data.pendingPhotoDeletes || (data.pendingPhotoDeletes = []);
+    while (ppd.length) {
+      const path = ppd[0];
+      const { error } = await sb.storage.from(BUCKET).remove([path]);
+      if (error) throw error;
+      if (ppd[0] === path) ppd.shift();
       saveData();
     }
 
@@ -375,6 +401,7 @@ const Sync = (() => {
     user = null;
     data.entries = [];
     data.pendingDeletes = [];
+    data.pendingPhotoDeletes = [];
     data.ownerId = null;
     saveData();
     await photoDB.clear().catch(() => {});
@@ -844,7 +871,7 @@ const Sync = (() => {
   }
 
   return {
-    entryAdded, entryRemoved, fetchPhoto, openGroupView, updateStatus, renderAccount,
+    entryAdded, entryRemoved, entryChanged, fetchPhoto, openGroupView, updateStatus, renderAccount,
     createHall, canUseServer, canEditHall, updateHallInfo, schedule,
   };
 })();

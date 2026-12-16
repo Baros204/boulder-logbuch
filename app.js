@@ -164,7 +164,11 @@ const form = {
   styles: [],
   photo: null,       // komprimierter Blob
   photoUrl: null,    // Vorschau-URL
+  keepPhoto: false,  // beim Bearbeiten: vorhandenes Foto des Eintrags behalten
 };
+
+// Eintrag, der gerade im Formular bearbeitet wird (null = neuer Eintrag)
+let editing = null;
 
 const $ = (id) => document.getElementById(id);
 
@@ -402,7 +406,7 @@ function renderDetailsInfo() {
   const parts = [];
   if (form.styles.length) parts.push(form.styles.length + " Stil" + (form.styles.length > 1 ? "e" : ""));
   if ($("inpNote").value.trim()) parts.push("Notiz");
-  if (form.photo) parts.push("Foto");
+  if (form.photo || form.keepPhoto) parts.push("Foto");
   $("detailsInfo").textContent = parts.length ? "· " + parts.join(", ") : "";
 }
 
@@ -416,7 +420,9 @@ function updateSave() {
 }
 
 function clearPhoto() {
-  if (form.photoUrl) URL.revokeObjectURL(form.photoUrl);
+  // Beim Bearbeiten gehört die Vorschau-URL zum Listen-Cache und wird dort freigegeben
+  if (form.photoUrl && !form.keepPhoto) URL.revokeObjectURL(form.photoUrl);
+  form.keepPhoto = false;
   form.photo = null;
   form.photoUrl = null;
   $("inpPhoto").value = "";
@@ -529,6 +535,25 @@ function renderEntry(e) {
     main.appendChild(note);
   }
 
+  // Schnell nachtragen: nur bei „Nicht geschafft“ von heute bzw. den letzten 12 Stunden
+  const recent = e.date === todayStr() || Date.now() - e.ts < 12 * 3600 * 1000;
+  if (e.result === "fail" && recent) {
+    const acts = document.createElement("div");
+    acts.className = "entry-actions";
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "chip";
+    more.textContent = "+1 Versuch";
+    more.onclick = () => quickUpdate(e, { attempts: Math.min(99, e.attempts + 1) }, "+1 Versuch");
+    const done = document.createElement("button");
+    done.type = "button";
+    done.className = "chip done";
+    done.textContent = "✓ Geschafft";
+    done.onclick = () => quickUpdate(e, { result: "top", attempts: Math.min(99, e.attempts + 1) }, "Geschafft");
+    acts.append(more, done);
+    main.appendChild(acts);
+  }
+
   row.append(badge, main);
 
   if (e.hasPhoto) {
@@ -555,7 +580,16 @@ function renderEntry(e) {
   del.setAttribute("aria-label", "Eintrag löschen");
   del.textContent = "🗑";
   del.onclick = () => deleteEntry(e.id);
-  row.appendChild(del);
+  const edit = document.createElement("button");
+  edit.type = "button";
+  edit.className = "edit-btn";
+  edit.setAttribute("aria-label", "Eintrag bearbeiten");
+  edit.textContent = "✎";
+  edit.onclick = () => startEdit(e);
+  const btns = document.createElement("div");
+  btns.className = "entry-btns";
+  btns.append(edit, del);
+  row.appendChild(btns);
 
   return row;
 }
@@ -564,6 +598,7 @@ function renderEntry(e) {
 let saving = false;
 
 async function saveEntry() {
+  if (editing) return saveEdit();
   if ($("btnSave").disabled || saving) return;
   saving = true;
   $("btnSave").disabled = true;
@@ -602,17 +637,7 @@ async function saveEntry() {
     return;
   }
 
-  // Halle und Datum bleiben, Rest zurücksetzen
-  form.grade = null;
-  form.result = null;
-  form.attempts = 1;
-  form.styles = [];
-  $("inpNote").value = "";
-  clearPhoto();
-  renderGrades();
-  renderResultAndAttempts();
-  renderStyles();
-  renderDetailsInfo();
+  resetForm();
   saving = false;
   updateSave();
   renderList();
@@ -629,7 +654,142 @@ async function saveEntry() {
   });
 }
 
+// Halle und Datum bleiben, Rest zurücksetzen
+function resetForm() {
+  form.grade = null;
+  form.result = null;
+  form.attempts = 1;
+  form.styles = [];
+  $("inpNote").value = "";
+  clearPhoto();
+  renderGrades();
+  renderResultAndAttempts();
+  renderStyles();
+  renderDetailsInfo();
+}
+
+// ---------- Bearbeiten ----------
+// Kleine Änderung direkt aus der Liste (+1 Versuch / Geschafft), mit „Rückgängig“
+function quickUpdate(e, changes, label) {
+  const before = { result: e.result, attempts: e.attempts };
+  Object.assign(e, changes);
+  syncCall("entryChanged", { entry: e });
+  saveData();
+  renderList();
+  const v = e.attempts === 1 ? "1 Versuch" : `${e.attempts} Versuche`;
+  showToast(`${label}: ${e.grade} – ${v}`, () => {
+    if (!data.entries.includes(e)) return;
+    Object.assign(e, before);
+    syncCall("entryChanged", { entry: e });
+    saveData();
+    renderList();
+  });
+}
+
+// Eintrag ins Formular oben laden
+async function startEdit(e) {
+  if (saving) return;
+  if (editing) cancelEdit();
+  editing = e;
+  form.hall = e.hall;
+  if (!data.halls.includes(e.hall)) data.halls.push(e.hall);
+  if (SCALES[e.scale]) data.scale = e.scale;
+  form.grade = e.grade;
+  form.result = e.result;
+  form.attempts = e.attempts;
+  form.styles = [...(e.styles || [])];
+  $("inpDate").value = e.date;
+  $("inpNote").value = e.note || "";
+  clearPhoto();
+  if (e.hasPhoto) {
+    form.keepPhoto = true;
+    form.photoUrl = await getPhotoUrl(e.id).catch(() => null);
+    if (editing !== e) return;
+  }
+  $("details").open = !!(form.styles.length || e.note || e.hasPhoto);
+  $("editBanner").hidden = false;
+  $("hNeu").closest(".card").classList.add("editing");
+  $("btnSave").textContent = "Änderungen speichern";
+  renderHalls();
+  renderGrades();
+  renderResultAndAttempts();
+  renderStyles();
+  renderPhoto();
+  renderDetailsInfo();
+  updateSave();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+// Formular wieder auf „neuer Eintrag“ stellen
+function endEdit() {
+  editing = null;
+  $("editBanner").hidden = true;
+  $("hNeu").closest(".card").classList.remove("editing");
+  $("btnSave").textContent = "Speichern";
+  $("inpDate").value = todayStr();
+  $("details").open = false;
+  if (data.lastHall && data.halls.includes(data.lastHall)) form.hall = data.lastHall;
+  const sc = hallScale(form.hall);
+  if (sc && SCALES[sc]) data.scale = sc;
+  resetForm();
+  renderHalls();
+  updateSave();
+}
+
+function cancelEdit() {
+  endEdit();
+  saveData();
+}
+
+async function saveEdit() {
+  if ($("btnSave").disabled || saving) return;
+  const e = editing;
+  if (!data.entries.includes(e)) { cancelEdit(); return; }
+  saving = true;
+  $("btnSave").disabled = true;
+
+  let photoRemoved = false;
+  if (form.photo) {
+    // neues Foto ersetzt das alte
+    try {
+      await photoDB.put(e.id, form.photo);
+      forgetPhotoUrl(e.id);
+      e.hasPhoto = true;
+      e.photoPath = undefined; // wird neu hochgeladen (gleicher Pfad, überschreibt)
+    } catch (err) {
+      alert("Das Foto konnte nicht gespeichert werden (Speicher voll?).");
+    }
+  } else if (e.hasPhoto && !form.keepPhoto) {
+    // Foto wurde entfernt
+    photoRemoved = true;
+    forgetPhotoUrl(e.id);
+    photoDB.del(e.id).catch(() => {});
+    e.hasPhoto = false;
+  }
+
+  const note = $("inpNote").value.trim();
+  Object.assign(e, {
+    date: $("inpDate").value || e.date,
+    hall: form.hall,
+    scale: data.scale,
+    grade: form.grade,
+    result: form.result,
+    attempts: form.attempts,
+  });
+  if (form.styles.length) e.styles = [...form.styles]; else delete e.styles;
+  if (note) e.note = note; else delete e.note;
+
+  syncCall("entryChanged", { entry: e, photoRemoved });
+  if (photoRemoved) e.photoPath = undefined;
+  saving = false;
+  endEdit();
+  saveData();
+  renderList();
+  showToast(`Geändert: ${e.grade} – ${RESULTS[e.result]}`);
+}
+
 async function deleteEntry(id) {
+  if (editing && editing.id === id) cancelEdit();
   const idx = data.entries.findIndex((x) => x.id === id);
   if (idx < 0) return;
   const [removed] = data.entries.splice(idx, 1);
@@ -659,7 +819,8 @@ let undoFn = null;
 
 function showToast(text, onUndo) {
   $("toastText").textContent = text;
-  undoFn = onUndo;
+  undoFn = onUndo || null;
+  $("btnUndo").hidden = !onUndo;
   $("toast").hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(hideToast, 5000);
@@ -866,6 +1027,15 @@ $("btnUndo").onclick = () => {
   if (fn) fn();
 };
 $("btnSettings").onclick = openSettings;
+$("btnEditCancel").onclick = cancelEdit;
+
+// ---------- Willkommen (nur beim ersten Öffnen) ----------
+const WELCOME_KEY = "boulderlog.welcomed";
+function showWelcome() {
+  try { localStorage.setItem(WELCOME_KEY, "1"); } catch (err) { /* egal */ }
+  $("dlgWelcome").showModal();
+}
+$("btnShowWelcome").onclick = showWelcome;
 
 $("hallSearch").oninput = renderHallDialog;
 ["hallSearch", "hallNewAddress", "hallNewWebsite"].forEach((id) => {
@@ -884,3 +1054,6 @@ renderPhoto();
 renderDetailsInfo();
 updateSave();
 renderList();
+try {
+  if (!localStorage.getItem(WELCOME_KEY)) showWelcome();
+} catch (err) { /* ohne Speicher keine Willkommensseite */ }

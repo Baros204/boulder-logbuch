@@ -23,6 +23,10 @@
    <div id="viewLog">
     <section class="card" aria-labelledby="hNeu">
       <h2 id="hNeu" class="sr-only">Neuer Eintrag</h2>
+      <div id="editBanner" class="edit-banner" hidden>
+        <span>✎ Eintrag bearbeiten</span>
+        <button type="button" id="btnEditCancel" class="chip small-chip">Abbrechen</button>
+      </div>
 
       <div class="row-2">
         <label class="field">
@@ -130,7 +134,7 @@
    </div>
 
    <div id="viewHelp" hidden>
-    <p class="help-intro">Boulder-Begriffe kurz erklärt.</p>
+    <p class="help-intro">Boulder-Begriffe kurz erklärt. <button type="button" id="btnShowWelcome" class="link-btn">Was ist diese App?</button></p>
     <input type="search" id="helpSearch" class="help-search" placeholder="Begriff suchen, z. B. Sloper oder Hook" aria-label="Begriff suchen">
     <div id="helpNav" class="chips help-nav"></div>
     <div id="helpContent"></div>
@@ -141,6 +145,22 @@
     <span id="toastText"></span>
     <button type="button" id="btnUndo">Rückgängig</button>
   </div>
+
+  <dialog id="dlgWelcome" class="welcome-dialog">
+    <form method="dialog">
+      <img class="welcome-img" src="bilder/skizzen/top.svg" alt="">
+      <h2>Willkommen im Boulder-Logbuch</h2>
+      <p>Dein Trainingstagebuch für die Boulderhalle. Trag nach jedem Boulder in wenigen Sekunden ein, wie es lief, und sieh, wie du besser wirst.</p>
+      <ul class="welcome-list">
+        <li><b>✍️ Schnell eintragen</b>: Halle, Grad und Ergebnis antippen, fertig. Weitere Versuche trägst du später mit „+1 Versuch“ nach.</li>
+        <li><b>📈 Fortschritt sehen</b>: Die Statistik zeigt, ob du für einen Grad weniger Versuche brauchst.</li>
+        <li><b>👥 Mit Freunden</b>: Mit einem Konto (unter ⚙) kannst du Gruppen bilden und euch vergleichen. Das ist freiwillig.</li>
+        <li><b>📖 Begriffe lernen</b>: Was ist ein Sloper oder ein Heelhook? Das steht in der Hilfe.</li>
+      </ul>
+      <p class="small">Deine Einträge werden auf diesem Gerät gespeichert, auch ohne Konto. Notizen siehst nur du.</p>
+      <button value="close" class="save-btn">Los geht’s</button>
+    </form>
+  </dialog>
 
   <dialog id="dlgSettings" class="settings-dialog">
     <form method="dialog">

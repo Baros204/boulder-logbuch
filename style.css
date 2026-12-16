@@ -368,3 +368,27 @@ dialog h2 { margin-top: 0; }
   min-height: 48px; padding-left: 12px; border-bottom: 1px solid var(--line);
 }
 .hall-item button { width: 44px; height: 44px; border: 0; background: transparent; color: var(--fail); font-size: 1.1rem; }
+
+/* ---------- Bearbeiten ---------- */
+.edit-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin: -4px 0 12px; padding: 8px 10px 8px 14px; border-radius: 10px;
+  background: #fff4d6; color: #6b4e00; font-weight: 700;
+}
+.edit-banner[hidden] { display: none; }
+.card.editing { outline: 3px solid #e7b416; }
+.entry-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.entry-actions .chip { min-height: 38px; padding: 0 12px; font-size: .85rem; }
+.entry-actions .chip.done { border-color: var(--top); color: var(--top); }
+.edit-btn {
+  width: 40px; height: 40px; border: 0; border-radius: 50%; background: transparent;
+  color: var(--muted); font-size: 1.2rem;
+}
+.entry-btns { display: flex; flex-direction: column; align-items: center; }
+
+/* ---------- Willkommen ---------- */
+.welcome-dialog { max-height: 92vh; overflow-y: auto; }
+.welcome-img { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: 10px; background: var(--bg); margin-bottom: 12px; }
+.welcome-list { padding-left: 0; list-style: none; display: grid; gap: 8px; margin: 12px 0; }
+.welcome-list li { line-height: 1.35; }
+.link-btn { border: 0; background: none; padding: 0; color: #2a6fd6; font: inherit; text-decoration: underline; cursor: pointer; }
