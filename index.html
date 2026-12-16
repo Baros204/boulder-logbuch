@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1f2a33">
+  <title>Boulder-Logbuch</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>Boulder-Logbuch</h1>
+    <button id="btnSettings" class="icon-btn" aria-label="Einstellungen">⚙</button>
+    <nav class="tabs" role="tablist">
+      <button type="button" class="tab selected" data-view="viewLog" role="tab">Logbuch</button>
+      <button type="button" class="tab" data-view="viewStats" role="tab">Statistik</button>
+      <button type="button" class="tab" data-view="viewHelp" role="tab">Hilfe</button>
+    </nav>
+  </header>
+
+  <main>
+   <div id="viewLog">
+    <section class="card" aria-labelledby="hNeu">
+      <h2 id="hNeu" class="sr-only">Neuer Eintrag</h2>
+
+      <div class="row-2">
+        <label class="field">
+          <span class="label">Datum</span>
+          <input type="date" id="inpDate">
+        </label>
+      </div>
+
+      <div class="field">
+        <span class="label">Halle</span>
+        <div id="hallChips" class="chips"></div>
+      </div>
+
+      <div class="field">
+        <span class="label">Grad <small id="scaleName"></small></span>
+        <div id="gradeGrid" class="grade-grid"></div>
+      </div>
+
+      <div class="field">
+        <span class="label">Ergebnis</span>
+        <div class="result-row">
+          <button type="button" class="result-btn" data-result="flash">⚡ Flash</button>
+          <button type="button" class="result-btn" data-result="top">✓ Geschafft</button>
+          <button type="button" class="result-btn" data-result="fail">✗ Nicht geschafft</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <span class="label" id="attemptsLabel">Versuche bis zum Top</span>
+        <div class="stepper">
+          <button type="button" id="btnMinus" class="step-btn" aria-label="Weniger">−</button>
+          <output id="outAttempts">1</output>
+          <button type="button" id="btnPlus" class="step-btn" aria-label="Mehr">+</button>
+        </div>
+      </div>
+
+      <details id="details" class="details">
+        <summary>Details (optional) <span id="detailsInfo"></span></summary>
+
+        <div class="field">
+          <span class="label">Wandstil / Griffe</span>
+          <div id="styleChips" class="chips"></div>
+        </div>
+
+        <label class="field">
+          <span class="label">Notiz</span>
+          <textarea id="inpNote" rows="2" placeholder="z. B. Beta, Schlüsselstelle …"></textarea>
+        </label>
+
+        <div class="field">
+          <span class="label">Foto</span>
+          <input type="file" id="inpPhoto" accept="image/*" capture="environment" hidden>
+          <button type="button" id="btnPhoto" class="secondary-btn">📷 Foto aufnehmen</button>
+          <div id="photoPreview" class="photo-preview" hidden>
+            <img id="photoImg" alt="Vorschau">
+            <button type="button" id="btnPhotoRemove" class="photo-remove" aria-label="Foto entfernen">✕</button>
+          </div>
+        </div>
+      </details>
+
+      <button type="button" id="btnSave" class="save-btn" disabled>Speichern</button>
+      <p id="hint" class="hint">Grad und Ergebnis wählen</p>
+    </section>
+
+    <section aria-labelledby="hListe">
+      <h2 id="hListe" class="section-title">Meine Einträge <span id="count"></span></h2>
+      <div id="list"></div>
+    </section>
+   </div>
+
+   <div id="viewStats" class="viz" hidden>
+    <div id="statScaleBox" class="field stat-scale">
+      <span class="label">Skala</span>
+      <div id="statScales" class="chips"></div>
+    </div>
+
+    <div id="statTiles" class="tiles"></div>
+
+    <section class="card chart-card">
+      <h3>Versuche bis zum Top</h3>
+      <p class="chart-sub">Ø Versuche pro Trainingstag für einen Grad – sinkt die Linie, wirst du besser. Flash = 1.</p>
+      <div id="attGrades" class="chips"></div>
+      <div id="attTrend" class="trend"></div>
+      <div id="chartAttempts" class="chart"></div>
+      <details class="table-view"><summary>Als Tabelle</summary><div id="tblAttempts"></div></details>
+    </section>
+
+    <section class="card chart-card">
+      <h3>Flash-Quote pro Grad</h3>
+      <p class="chart-sub">Anteil der eingetragenen Routen, die du geflasht hast</p>
+      <div id="chartFlash" class="chart"></div>
+      <details class="table-view"><summary>Als Tabelle</summary><div id="tblFlash"></div></details>
+    </section>
+
+    <section class="card chart-card">
+      <h3>Tops pro Woche</h3>
+      <p class="chart-sub">Geschaffte Routen inkl. Flashes, letzte 12 Wochen, alle Skalen</p>
+      <div id="chartWeeks" class="chart"></div>
+      <details class="table-view"><summary>Als Tabelle</summary><div id="tblWeeks"></div></details>
+    </section>
+   </div>
+
+   <div id="viewHelp" hidden>
+    <p class="help-intro">Boulder-Begriffe kurz erklärt.</p>
+    <input type="search" id="helpSearch" class="help-search" placeholder="Begriff suchen, z. B. Sloper oder Hook" aria-label="Begriff suchen">
+    <div id="helpNav" class="chips help-nav"></div>
+    <div id="helpContent"></div>
+   </div>
+  </main>
+
+  <div id="toast" class="toast" hidden>
+    <span id="toastText"></span>
+    <button type="button" id="btnUndo">Rückgängig</button>
+  </div>
+
+  <dialog id="dlgSettings">
+    <form method="dialog">
+      <h2>Einstellungen</h2>
+      <p class="label">Skala für den Grad</p>
+      <div class="scale-options">
+        <label class="radio"><input type="radio" name="scale" value="fb"> Fb (Fontainebleau)</label>
+        <label class="radio"><input type="radio" name="scale" value="v"> V-Skala</label>
+        <label class="radio"><input type="radio" name="scale" value="num"> 1 bis 9</label>
+        <label class="radio"><input type="radio" name="scale" value="color"> Hallenfarben</label>
+      </div>
+      <p class="small">Bereits gespeicherte Einträge behalten ihre ursprüngliche Skala.</p>
+      <p class="label">Gespeicherte Hallen</p>
+      <div id="hallManage" class="hall-manage"></div>
+      <button value="close" class="save-btn">Fertig</button>
+    </form>
+  </dialog>
+
+  <dialog id="dlgPhoto" class="photo-dialog">
+    <form method="dialog">
+      <img id="bigPhoto" alt="Foto der Route">
+      <button value="close" class="save-btn">Schließen</button>
+    </form>
+  </dialog>
+
+  <dialog id="dlgTerm" class="term-dialog">
+    <form method="dialog">
+      <div id="termBody"></div>
+      <button type="button" id="btnAllTerms" class="secondary-btn">Alle Begriffe ansehen</button>
+      <button value="close" class="save-btn">Schließen</button>
+    </form>
+  </dialog>
+
+  <script src="help.js"></script>
+  <script src="app.js"></script>
+  <script src="stats.js"></script>
+</body>
+</html>

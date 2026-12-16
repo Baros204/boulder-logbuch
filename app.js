@@ -1,0 +1,626 @@
+"use strict";
+
+// ---------- Skalen ----------
+const SCALES = {
+  fb: {
+    name: "Fb",
+    grades: ["4", "5A", "5B", "5C", "6A", "6A+", "6B", "6B+", "6C", "6C+",
+             "7A", "7A+", "7B", "7B+", "7C", "7C+", "8A", "8A+"],
+  },
+  v: {
+    name: "V-Skala",
+    grades: ["VB", "V0", "V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "V10"],
+  },
+  num: {
+    name: "1–9",
+    grades: ["1", "2", "3", "4", "5", "6", "7", "8", "9"],
+  },
+  color: {
+    name: "Hallenfarben",
+    grades: ["Weiß", "Gelb", "Orange", "Grün", "Blau", "Rot", "Lila", "Rosa", "Grau", "Schwarz"],
+  },
+};
+
+const COLORS = {
+  "Weiß": ["#ffffff", "#1f2a33"], "Gelb": ["#f5d000", "#1f2a33"], "Orange": ["#f08a00", "#1f2a33"],
+  "Grün": ["#2e9e44", "#fff"], "Blau": ["#2a6fd6", "#fff"], "Rot": ["#d62f2f", "#fff"],
+  "Lila": ["#8a3fc4", "#fff"], "Rosa": ["#f27db0", "#1f2a33"], "Grau": ["#8c959b", "#fff"],
+  "Schwarz": ["#1a1a1a", "#fff"],
+};
+
+const RESULTS = {
+  flash: "⚡ Flash",
+  top: "✓ Geschafft",
+  fail: "✗ Nicht geschafft",
+};
+
+// Mehrfachauswahl möglich (z. B. Überhang + Sloper)
+const STYLES = [
+  "Überhang", "Platte", "Senkrecht", "Dach", "Verschneidung",
+  "Leisten", "Sloper", "Zangen", "Löcher", "Henkel",
+  "Dyno", "Koordination", "Kraft", "Technik", "Mantle",
+];
+
+// Fotos: längste Seite max. 1000 px, JPEG-Qualität 0.7 → meist ca. 80–150 KB pro Foto
+const PHOTO_MAX_SIDE = 1000;
+const PHOTO_QUALITY = 0.7;
+
+// ---------- Speicher: Einträge (localStorage) ----------
+const STORE_KEY = "boulderlog.v1";
+
+function loadData() {
+  try {
+    const d = JSON.parse(localStorage.getItem(STORE_KEY));
+    if (d && Array.isArray(d.entries)) {
+      return { entries: d.entries, halls: d.halls || [], scale: d.scale || "num", lastHall: d.lastHall || null };
+    }
+  } catch (e) { /* ignorieren, mit leeren Daten starten */ }
+  return { entries: [], halls: [], scale: "num", lastHall: null };
+}
+
+function saveData() {
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(data));
+    return true;
+  } catch (e) {
+    alert("Speichern fehlgeschlagen: Der Browserspeicher ist voll.");
+    return false;
+  }
+}
+
+let data = loadData();
+
+// ---------- Speicher: Fotos (IndexedDB) ----------
+// Fotos liegen getrennt als Blobs in IndexedDB, damit localStorage (ca. 5 MB) nicht vollläuft.
+const photoDB = (() => {
+  let dbPromise = null;
+  function open() {
+    if (!dbPromise) {
+      dbPromise = new Promise((resolve, reject) => {
+        const req = indexedDB.open("boulderlog-photos", 1);
+        req.onupgradeneeded = () => req.result.createObjectStore("photos");
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+    return dbPromise;
+  }
+  async function run(mode, fn) {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("photos", mode);
+      const req = fn(tx.objectStore("photos"));
+      tx.oncomplete = () => resolve(req ? req.result : undefined);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+  return {
+    get: (id) => run("readonly", (s) => s.get(id)),
+    put: (id, blob) => run("readwrite", (s) => s.put(blob, id)),
+    del: (id) => run("readwrite", (s) => s.delete(id)),
+  };
+})();
+
+// Browser bitten, die Daten nicht automatisch zu löschen
+if (navigator.storage && navigator.storage.persist) {
+  navigator.storage.persist().catch(() => {});
+}
+
+// Foto verkleinern und als JPEG neu kodieren
+function compressImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, PHOTO_MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+      const w = Math.round(img.naturalWidth * scale);
+      const h = Math.round(img.naturalHeight * scale);
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(url);
+      canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("toBlob"))), "image/jpeg", PHOTO_QUALITY);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Bild nicht lesbar")); };
+    img.src = url;
+  });
+}
+
+// ---------- Formularzustand ----------
+const form = {
+  hall: data.lastHall && data.halls.includes(data.lastHall) ? data.lastHall : (data.halls[0] || null),
+  grade: null,
+  result: null,
+  attempts: 1,
+  styles: [],
+  photo: null,       // komprimierter Blob
+  photoUrl: null,    // Vorschau-URL
+};
+
+const $ = (id) => document.getElementById(id);
+
+function todayStr() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+// ---------- Rendering: Formular ----------
+function renderHalls() {
+  const box = $("hallChips");
+  box.innerHTML = "";
+  data.halls.forEach((h) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip" + (form.hall === h ? " selected" : "");
+    b.textContent = h;
+    b.onclick = () => { form.hall = h; renderHalls(); updateSave(); };
+    box.appendChild(b);
+  });
+  const add = document.createElement("button");
+  add.type = "button";
+  add.className = "chip add";
+  add.textContent = "+ Neue Halle";
+  add.onclick = addHall;
+  box.appendChild(add);
+}
+
+function addHall() {
+  const name = (prompt("Name der Halle:") || "").trim();
+  if (!name) return;
+  if (!data.halls.includes(name)) data.halls.push(name);
+  form.hall = name;
+  saveData();
+  renderHalls();
+  updateSave();
+}
+
+function renderGrades() {
+  const scale = SCALES[data.scale];
+  $("scaleName").textContent = "(" + scale.name + ")";
+  const grid = $("gradeGrid");
+  grid.innerHTML = "";
+  scale.grades.forEach((g) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "grade-btn" + (form.grade === g ? " selected" : "");
+    b.textContent = g;
+    if (data.scale === "color") {
+      const [bg, fg] = COLORS[g];
+      b.classList.add("color");
+      b.style.background = bg;
+      b.style.color = fg;
+      b.style.borderColor = g === "Weiß" ? "#c5ccd1" : bg;
+    }
+    b.onclick = () => { form.grade = g; renderGrades(); updateSave(); };
+    grid.appendChild(b);
+  });
+}
+
+function renderResultAndAttempts() {
+  document.querySelectorAll(".result-btn").forEach((b) => {
+    b.classList.toggle("selected", b.dataset.result === form.result);
+  });
+  $("outAttempts").textContent = form.attempts;
+  $("attemptsLabel").textContent = form.result === "fail" ? "Versuche" : "Versuche bis zum Top";
+  $("btnMinus").disabled = form.result === "flash" || form.attempts <= minAttempts();
+  $("btnPlus").disabled = form.result === "flash";
+}
+
+function minAttempts() {
+  return form.result === "top" ? 2 : 1;
+}
+
+function renderStyles() {
+  const box = $("styleChips");
+  box.innerHTML = "";
+  STYLES.forEach((s) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip small-chip" + (form.styles.includes(s) ? " selected" : "");
+    b.textContent = s;
+    b.onclick = () => {
+      form.styles = form.styles.includes(s) ? form.styles.filter((x) => x !== s) : [...form.styles, s];
+      renderStyles();
+      renderDetailsInfo();
+    };
+
+    // „?“ neben Stilen, die in der Hilfe erklärt sind (GLOSSARY aus help.js)
+    const term = glossaryForStyle(s);
+    if (!term) {
+      box.appendChild(b);
+      return;
+    }
+    const wrap = document.createElement("span");
+    wrap.className = "chip-wrap";
+    const q = document.createElement("button");
+    q.type = "button";
+    q.className = "help-q";
+    q.textContent = "?";
+    q.setAttribute("aria-label", `Was ist ${term.de}?`);
+    q.onclick = () => openTerm(term.id);
+    wrap.append(b, q);
+    box.appendChild(wrap);
+  });
+}
+
+function renderPhoto() {
+  $("photoPreview").hidden = !form.photoUrl;
+  $("btnPhoto").hidden = !!form.photoUrl;
+  if (form.photoUrl) $("photoImg").src = form.photoUrl;
+}
+
+// Kurzinfo im zugeklappten Details-Kopf
+function renderDetailsInfo() {
+  const parts = [];
+  if (form.styles.length) parts.push(form.styles.length + " Stil" + (form.styles.length > 1 ? "e" : ""));
+  if ($("inpNote").value.trim()) parts.push("Notiz");
+  if (form.photo) parts.push("Foto");
+  $("detailsInfo").textContent = parts.length ? "· " + parts.join(", ") : "";
+}
+
+function updateSave() {
+  const missing = [];
+  if (!form.hall) missing.push("Halle");
+  if (!form.grade) missing.push("Grad");
+  if (!form.result) missing.push("Ergebnis");
+  $("btnSave").disabled = missing.length > 0;
+  $("hint").textContent = missing.length ? "Noch wählen: " + missing.join(", ") : "";
+}
+
+function clearPhoto() {
+  if (form.photoUrl) URL.revokeObjectURL(form.photoUrl);
+  form.photo = null;
+  form.photoUrl = null;
+  $("inpPhoto").value = "";
+  renderPhoto();
+  renderDetailsInfo();
+}
+
+// ---------- Rendering: Liste ----------
+const thumbUrls = new Map(); // Eintrags-ID → Objekt-URL (Cache, damit Fotos nicht ständig neu geladen werden)
+
+async function getPhotoUrl(id) {
+  if (thumbUrls.has(id)) return thumbUrls.get(id);
+  const blob = await photoDB.get(id);
+  if (!blob) return null;
+  const url = URL.createObjectURL(blob);
+  thumbUrls.set(id, url);
+  return url;
+}
+
+function forgetPhotoUrl(id) {
+  if (thumbUrls.has(id)) {
+    URL.revokeObjectURL(thumbUrls.get(id));
+    thumbUrls.delete(id);
+  }
+}
+
+function formatDay(dateStr) {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const date = new Date(y, m - 1, d);
+  if (dateStr === todayStr()) return "Heute";
+  return date.toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" });
+}
+
+function renderList() {
+  const list = $("list");
+  list.innerHTML = "";
+  $("count").textContent = data.entries.length ? `(${data.entries.length})` : "";
+
+  if (!data.entries.length) {
+    list.innerHTML = '<p class="empty">Noch keine Einträge.</p>';
+    return;
+  }
+
+  const sorted = [...data.entries].sort((a, b) =>
+    a.date === b.date ? b.ts - a.ts : (a.date < b.date ? 1 : -1));
+
+  const groups = new Map();
+  sorted.forEach((e) => {
+    if (!groups.has(e.date)) groups.set(e.date, []);
+    groups.get(e.date).push(e);
+  });
+
+  groups.forEach((entries, date) => {
+    const day = document.createElement("div");
+    day.className = "day";
+    const tops = entries.filter((e) => e.result !== "fail").length;
+    const head = document.createElement("div");
+    head.className = "day-head";
+    head.innerHTML = `<span></span><span>${entries.length} Routen · ${tops} Tops</span>`;
+    head.firstChild.textContent = formatDay(date);
+    day.appendChild(head);
+
+    entries.forEach((e) => day.appendChild(renderEntry(e)));
+    list.appendChild(day);
+  });
+}
+
+function renderEntry(e) {
+  const row = document.createElement("div");
+  row.className = "entry";
+
+  const badge = document.createElement("div");
+  badge.className = "badge";
+  badge.textContent = e.grade;
+  if (e.scale === "color" && COLORS[e.grade]) {
+    const [bg, fg] = COLORS[e.grade];
+    badge.style.background = bg;
+    badge.style.color = fg;
+    badge.style.borderColor = e.grade === "Weiß" ? "#c5ccd1" : bg;
+    badge.style.fontSize = ".75rem";
+  }
+
+  const main = document.createElement("div");
+  main.className = "entry-main";
+  const res = document.createElement("div");
+  res.className = "entry-res " + e.result;
+  res.textContent = RESULTS[e.result];
+  const sub = document.createElement("div");
+  sub.className = "entry-sub";
+  const v = e.attempts === 1 ? "1 Versuch" : `${e.attempts} Versuche`;
+  sub.textContent = `${v} · ${e.hall}`;
+  main.append(res, sub);
+
+  if (e.styles && e.styles.length) {
+    const tags = document.createElement("div");
+    tags.className = "entry-tags";
+    tags.textContent = e.styles.join(" · ");
+    main.appendChild(tags);
+  }
+  if (e.note) {
+    const note = document.createElement("div");
+    note.className = "entry-note";
+    note.textContent = e.note;
+    main.appendChild(note);
+  }
+
+  row.append(badge, main);
+
+  if (e.hasPhoto) {
+    const thumb = document.createElement("button");
+    thumb.type = "button";
+    thumb.className = "thumb";
+    thumb.setAttribute("aria-label", "Foto ansehen");
+    const img = document.createElement("img");
+    img.alt = "";
+    thumb.appendChild(img);
+    getPhotoUrl(e.id).then((url) => { if (url) img.src = url; }).catch(() => {});
+    thumb.onclick = async () => {
+      const url = await getPhotoUrl(e.id).catch(() => null);
+      if (!url) return;
+      $("bigPhoto").src = url;
+      $("dlgPhoto").showModal();
+    };
+    row.appendChild(thumb);
+  }
+
+  const del = document.createElement("button");
+  del.type = "button";
+  del.className = "del-btn";
+  del.setAttribute("aria-label", "Eintrag löschen");
+  del.textContent = "🗑";
+  del.onclick = () => deleteEntry(e.id);
+  row.appendChild(del);
+
+  return row;
+}
+
+// ---------- Aktionen ----------
+let saving = false;
+
+async function saveEntry() {
+  if ($("btnSave").disabled || saving) return;
+  saving = true;
+  $("btnSave").disabled = true;
+
+  const note = $("inpNote").value.trim();
+  const entry = {
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    ts: Date.now(),
+    date: $("inpDate").value || todayStr(),
+    hall: form.hall,
+    scale: data.scale,
+    grade: form.grade,
+    result: form.result,
+    attempts: form.attempts,
+  };
+  if (form.styles.length) entry.styles = [...form.styles];
+  if (note) entry.note = note;
+
+  if (form.photo) {
+    try {
+      await photoDB.put(entry.id, form.photo);
+      entry.hasPhoto = true;
+    } catch (err) {
+      alert("Das Foto konnte nicht gespeichert werden (Speicher voll?). Der Eintrag wird ohne Foto gespeichert.");
+    }
+  }
+
+  data.entries.push(entry);
+  data.lastHall = form.hall;
+  if (!saveData()) {
+    data.entries.pop();
+    if (entry.hasPhoto) photoDB.del(entry.id).catch(() => {});
+    saving = false;
+    updateSave();
+    return;
+  }
+
+  // Halle und Datum bleiben, Rest zurücksetzen
+  form.grade = null;
+  form.result = null;
+  form.attempts = 1;
+  form.styles = [];
+  $("inpNote").value = "";
+  clearPhoto();
+  renderGrades();
+  renderResultAndAttempts();
+  renderStyles();
+  renderDetailsInfo();
+  saving = false;
+  updateSave();
+  renderList();
+
+  showToast(`Gespeichert: ${entry.grade} – ${RESULTS[entry.result]}`, () => {
+    data.entries = data.entries.filter((x) => x.id !== entry.id);
+    saveData();
+    if (entry.hasPhoto) {
+      forgetPhotoUrl(entry.id);
+      photoDB.del(entry.id).catch(() => {});
+    }
+    renderList();
+  });
+}
+
+async function deleteEntry(id) {
+  const idx = data.entries.findIndex((x) => x.id === id);
+  if (idx < 0) return;
+  const [removed] = data.entries.splice(idx, 1);
+
+  // Foto für "Rückgängig" im Speicher behalten, dann aus der Datenbank löschen
+  let photoBlob = null;
+  if (removed.hasPhoto) {
+    photoBlob = await photoDB.get(id).catch(() => null);
+    forgetPhotoUrl(id);
+    photoDB.del(id).catch(() => {});
+  }
+
+  saveData();
+  renderList();
+  showToast("Eintrag gelöscht", async () => {
+    if (photoBlob) await photoDB.put(id, photoBlob).catch(() => { removed.hasPhoto = false; });
+    data.entries.push(removed);
+    saveData();
+    renderList();
+  });
+}
+
+let toastTimer = null;
+let undoFn = null;
+
+function showToast(text, onUndo) {
+  $("toastText").textContent = text;
+  undoFn = onUndo;
+  $("toast").hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, 5000);
+}
+
+function hideToast() {
+  $("toast").hidden = true;
+  undoFn = null;
+}
+
+// ---------- Einstellungen ----------
+function renderHallManage() {
+  const box = $("hallManage");
+  box.innerHTML = "";
+  if (!data.halls.length) {
+    box.innerHTML = '<p class="small">Noch keine Hallen.</p>';
+    return;
+  }
+  data.halls.forEach((h) => {
+    const row = document.createElement("div");
+    row.className = "hall-item";
+    const name = document.createElement("span");
+    name.textContent = h;
+    const del = document.createElement("button");
+    del.type = "button";
+    del.setAttribute("aria-label", `${h} entfernen`);
+    del.textContent = "✕";
+    del.onclick = () => {
+      if (!confirm(`„${h}“ aus der Auswahl entfernen? Bestehende Einträge bleiben erhalten.`)) return;
+      data.halls = data.halls.filter((x) => x !== h);
+      if (form.hall === h) form.hall = data.halls[0] || null;
+      if (data.lastHall === h) data.lastHall = null;
+      saveData();
+      renderHallManage();
+      renderHalls();
+      updateSave();
+    };
+    row.append(name, del);
+    box.appendChild(row);
+  });
+}
+
+function openSettings() {
+  document.querySelectorAll('input[name="scale"]').forEach((r) => {
+    r.checked = r.value === data.scale;
+  });
+  renderHallManage();
+  $("dlgSettings").showModal();
+}
+
+// ---------- Events ----------
+document.querySelectorAll(".result-btn").forEach((b) => {
+  b.onclick = () => {
+    form.result = b.dataset.result;
+    if (form.result === "flash") form.attempts = 1;
+    if (form.attempts < minAttempts()) form.attempts = minAttempts();
+    renderResultAndAttempts();
+    updateSave();
+  };
+});
+
+$("btnMinus").onclick = () => {
+  if (form.attempts > minAttempts()) form.attempts--;
+  renderResultAndAttempts();
+};
+$("btnPlus").onclick = () => {
+  if (form.attempts < 99) form.attempts++;
+  renderResultAndAttempts();
+};
+
+$("inpNote").oninput = renderDetailsInfo;
+
+$("btnPhoto").onclick = () => $("inpPhoto").click();
+$("inpPhoto").onchange = async () => {
+  const file = $("inpPhoto").files[0];
+  if (!file) return;
+  $("btnPhoto").textContent = "Foto wird verarbeitet …";
+  try {
+    const blob = await compressImage(file);
+    clearPhoto();
+    form.photo = blob;
+    form.photoUrl = URL.createObjectURL(blob);
+  } catch (err) {
+    alert("Das Foto konnte nicht gelesen werden.");
+  }
+  $("btnPhoto").textContent = "📷 Foto aufnehmen";
+  renderPhoto();
+  renderDetailsInfo();
+};
+$("btnPhotoRemove").onclick = clearPhoto;
+
+$("btnSave").onclick = saveEntry;
+$("btnUndo").onclick = () => {
+  const fn = undoFn;
+  hideToast();
+  if (fn) fn();
+};
+$("btnSettings").onclick = openSettings;
+
+document.querySelectorAll('input[name="scale"]').forEach((r) => {
+  r.onchange = () => {
+    data.scale = r.value;
+    form.grade = null;
+    saveData();
+    renderGrades();
+    updateSave();
+  };
+});
+
+// ---------- Start ----------
+$("inpDate").value = todayStr();
+renderHalls();
+renderGrades();
+renderResultAndAttempts();
+renderStyles();
+renderPhoto();
+renderDetailsInfo();
+updateSave();
+renderList();
