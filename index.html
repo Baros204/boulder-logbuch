@@ -14,6 +14,7 @@
     <nav class="tabs" role="tablist">
       <button type="button" class="tab selected" data-view="viewLog" role="tab">Logbuch</button>
       <button type="button" class="tab" data-view="viewStats" role="tab">Statistik</button>
+      <button type="button" class="tab" data-view="viewGroup" role="tab">Gruppe</button>
       <button type="button" class="tab" data-view="viewHelp" role="tab">Hilfe</button>
     </nav>
   </header>
@@ -87,7 +88,7 @@
     </section>
 
     <section aria-labelledby="hListe">
-      <h2 id="hListe" class="section-title">Meine Einträge <span id="count"></span></h2>
+      <h2 id="hListe" class="section-title">Meine Einträge <span id="count"></span> <span id="syncStatus" class="sync-status"></span></h2>
       <div id="list"></div>
     </section>
    </div>
@@ -122,6 +123,10 @@
       <div id="chartWeeks" class="chart"></div>
       <details class="table-view"><summary>Als Tabelle</summary><div id="tblWeeks"></div></details>
     </section>
+   </div>
+
+   <div id="viewGroup" hidden>
+    <div id="groupRoot"></div>
    </div>
 
    <div id="viewHelp" hidden>
@@ -172,5 +177,9 @@
   <script src="help.js"></script>
   <script src="app.js"></script>
   <script src="stats.js"></script>
+  <!-- Supabase-Bibliothek; fehlt sie (offline), läuft die App lokal weiter -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+  <script src="sync.js"></script>
 </body>
 </html>

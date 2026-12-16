@@ -233,6 +233,42 @@ textarea {
 .term-dialog .term-card { box-shadow: none; margin-bottom: 12px; }
 .term-dialog .term-card .term-img { border-radius: 8px; }
 
+/* ---------- Gruppe & Konto ---------- */
+.sync-status { font-size: .8rem; }
+.group-card { margin-bottom: 12px; }
+.group-card h3 { margin: 0 0 8px; font-size: 1.05rem; }
+.group-card .chips { margin-top: 4px; }
+.text-input {
+  display: block; width: 100%; height: 48px; padding: 0 14px; margin-bottom: 10px; font: inherit;
+  border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--text);
+}
+.form-error { color: var(--fail); font-weight: 600; min-height: 1.2em; margin: 0 0 8px; }
+.group-error { color: var(--fail); font-weight: 600; margin: 0 4px 12px; }
+.acc-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.acc-name { font-size: 1rem; }
+.link-btn { border: 0; background: transparent; color: var(--muted); text-decoration: underline; min-height: 44px; padding: 0 4px; }
+.btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.btn-row .save-btn, .btn-row .secondary-btn { margin: 0; height: 50px; }
+.invite-text { margin: 0 0 4px; font-size: 1rem; }
+.rank-row { display: grid; grid-template-columns: 28px 1fr auto; gap: 8px; align-items: center; min-height: 40px; border-bottom: 1px solid var(--line); }
+.rank-row:last-child { border-bottom: 0; }
+.rank-row.me { font-weight: 700; }
+.rank-pos { color: var(--muted); }
+.rank-val { font-size: .85rem; font-variant-numeric: tabular-nums; }
+.feed-day { font-size: .85rem; color: var(--muted); font-weight: 600; margin: 12px 0 4px; }
+.feed-entry { padding: 8px 0; background: transparent; }
+.feed-name { font-weight: 700; }
+.member-row { display: flex; align-items: center; justify-content: space-between; min-height: 44px; border-bottom: 1px solid var(--line); }
+.member-extra { color: var(--muted); font-size: .85rem; }
+.member-remove { width: 44px; height: 44px; border: 0; background: transparent; color: var(--fail); }
+.invite-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-top: 12px; }
+.invite-row .text-input { margin: 0; }
+.invite-btn { height: 48px; padding: 0 16px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font-weight: 700; }
+.danger-btn {
+  display: block; width: 100%; height: 46px; margin-top: 14px;
+  border: 2px solid var(--line); border-radius: var(--radius); background: #fff; color: var(--fail); font-weight: 600;
+}
+
 .hint { text-align: center; color: var(--muted); font-size: .85rem; margin: 8px 0 0; min-height: 1.2em; }
 
 /* Liste */

@@ -476,6 +476,7 @@ function showView(view) {
     $(t.dataset.view).hidden = t.dataset.view !== view;
   });
   if (view === "viewStats") renderStats();
+  if (view === "viewGroup") syncCall("openGroupView"); // aus app.js
   window.scrollTo(0, 0);
 }
 

@@ -52,10 +52,13 @@ function loadData() {
   try {
     const d = JSON.parse(localStorage.getItem(STORE_KEY));
     if (d && Array.isArray(d.entries)) {
-      return { entries: d.entries, halls: d.halls || [], scale: d.scale || "num", lastHall: d.lastHall || null };
+      return {
+        entries: d.entries, halls: d.halls || [], scale: d.scale || "num", lastHall: d.lastHall || null,
+        pendingDeletes: d.pendingDeletes || [], ownerId: d.ownerId || null, // für sync.js
+      };
     }
   } catch (e) { /* ignorieren, mit leeren Daten starten */ }
-  return { entries: [], halls: [], scale: "num", lastHall: null };
+  return { entries: [], halls: [], scale: "num", lastHall: null, pendingDeletes: [], ownerId: null };
 }
 
 function saveData() {
@@ -69,6 +72,18 @@ function saveData() {
 }
 
 let data = loadData();
+
+// Aufruf in sync.js, falls vorhanden (sync.js wird nach app.js geladen)
+// Fehler dort dürfen das Logbuch nie blockieren.
+function syncCall(fn, arg) {
+  try {
+    if (typeof Sync === "undefined") return null;
+    return Sync[fn](arg);
+  } catch (err) {
+    console.warn("Sync nicht verfügbar:", err);
+    return null;
+  }
+}
 
 // ---------- Speicher: Fotos (IndexedDB) ----------
 // Fotos liegen getrennt als Blobs in IndexedDB, damit localStorage (ca. 5 MB) nicht vollläuft.
@@ -99,6 +114,7 @@ const photoDB = (() => {
     get: (id) => run("readonly", (s) => s.get(id)),
     put: (id, blob) => run("readwrite", (s) => s.put(blob, id)),
     del: (id) => run("readwrite", (s) => s.delete(id)),
+    clear: () => run("readwrite", (s) => s.clear()),
   };
 })();
 
@@ -284,7 +300,12 @@ const thumbUrls = new Map(); // Eintrags-ID → Objekt-URL (Cache, damit Fotos n
 
 async function getPhotoUrl(id) {
   if (thumbUrls.has(id)) return thumbUrls.get(id);
-  const blob = await photoDB.get(id);
+  let blob = await photoDB.get(id);
+  if (!blob) {
+    // Foto liegt evtl. nur auf dem Server (z. B. neues Gerät)
+    const entry = data.entries.find((x) => x.id === id);
+    if (entry) blob = await syncCall("fetchPhoto", entry);
+  }
   if (!blob) return null;
   const url = URL.createObjectURL(blob);
   thumbUrls.set(id, url);
@@ -309,6 +330,7 @@ function renderList() {
   const list = $("list");
   list.innerHTML = "";
   $("count").textContent = data.entries.length ? `(${data.entries.length})` : "";
+  syncCall("updateStatus");
 
   if (!data.entries.length) {
     list.innerHTML = '<p class="empty">Noch keine Einträge.</p>';
@@ -441,6 +463,7 @@ async function saveEntry() {
   }
 
   data.entries.push(entry);
+  syncCall("entryAdded", entry);
   data.lastHall = form.hall;
   if (!saveData()) {
     data.entries.pop();
@@ -467,6 +490,7 @@ async function saveEntry() {
 
   showToast(`Gespeichert: ${entry.grade} – ${RESULTS[entry.result]}`, () => {
     data.entries = data.entries.filter((x) => x.id !== entry.id);
+    syncCall("entryRemoved", entry);
     saveData();
     if (entry.hasPhoto) {
       forgetPhotoUrl(entry.id);
@@ -480,6 +504,7 @@ async function deleteEntry(id) {
   const idx = data.entries.findIndex((x) => x.id === id);
   if (idx < 0) return;
   const [removed] = data.entries.splice(idx, 1);
+  syncCall("entryRemoved", removed);
 
   // Foto für "Rückgängig" im Speicher behalten, dann aus der Datenbank löschen
   let photoBlob = null;
@@ -494,6 +519,7 @@ async function deleteEntry(id) {
   showToast("Eintrag gelöscht", async () => {
     if (photoBlob) await photoDB.put(id, photoBlob).catch(() => { removed.hasPhoto = false; });
     data.entries.push(removed);
+    syncCall("entryAdded", removed);
     saveData();
     renderList();
   });
